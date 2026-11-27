@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#06140d" />
+  <title>Blackjack — Table</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=2" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <a class="back" href="../index.html" title="Retour au site">←</a>
+      <span class="brand">♠ Blackjack</span>
+      <div id="shoeinfo" class="shoeinfo"></div>
+      <nav class="top-actions">
+        <button class="tbtn" data-open="players" title="Joueurs">👥<span>Joueurs</span></button>
+        <button class="tbtn" data-open="rules" title="Règles de la table">📜<span>Règles</span></button>
+        <button class="tbtn" data-open="fair" title="Équité du tirage">🎲<span>Équité</span></button>
+        <button class="tbtn" data-open="log" title="Journal">📋<span>Journal</span></button>
+        <button class="tbtn" id="btnDealer" title="Changer de croupier">🔄<span>Croupier</span></button>
+        <button class="tbtn off" id="btnMic" title="Commandes vocales (tirer, reste, double…)">🎤<span>Voix</span></button>
+        <button class="tbtn off" id="btnCam" title="Gestes à la caméra">📷<span>Gestes</span></button>
+        <button class="tbtn" id="btnSound" title="Son">🔊</button>
+        <button class="tbtn" id="btnVoice" title="Voix du croupier (synthèse)">🗣️</button>
+      </nav>
+    </header>
+
+    <div id="stageWrap">
+      <div id="ctrlPanel" hidden>
+        <div class="cam" hidden><video id="camVideo" playsinline muted></video><canvas id="camCanvas"></canvas></div>
+        <div id="gestState" class="cstate" hidden></div>
+        <div id="micState" class="cstate" hidden></div>
+        <details class="legend"><summary>Commandes</summary>
+          <div><b>Gestes</b> · tapoter la table (main qui descend/remonte) = Tirer · balayer à plat gauche-droite = Rester · ☝️ un doigt tenu = Doubler · ✌️ V tenu = Partager · 👍 = Oui · 👎 = Non · 🖐️ main ouverte tenue = Distribuer</div>
+          <div><b>Voix</b> · « carte / tirer / encore » · « reste / stop / servi » · « double » · « partage / split » · « abandon » · « oui / non » · « distribue » · « remise »</div>
+        </details>
+      </div>
+      <div id="stage">
+        <div class="room"></div>
+        <div id="dealer">
+          <div class="dealer-head"><img id="dealerImg" alt="Croupier" referrerpolicy="no-referrer" /></div>
+          <svg class="dealer-body" viewBox="0 0 220 120" aria-hidden="true">
+            <path d="M18 120 C 20 62, 52 40, 110 40 C 168 40, 200 62, 202 120 Z" fill="#141414"/>
+            <path d="M88 40 L110 104 L132 40 Z" fill="#f3f3f3"/>
+            <path d="M110 46 l-12 -6 v12 z M110 46 l12 -6 v12 z" fill="#7a0f16"/>
+            <circle cx="110" cy="46" r="3" fill="#5a0a10"/>
+            <circle cx="110" cy="70" r="2" fill="#bbb"/><circle cx="110" cy="86" r="2" fill="#bbb"/>
+            <path d="M88 40 L70 120 M132 40 L150 120" stroke="#000" stroke-width="2" opacity=".5"/>
+            <path d="M92 32 C 96 42, 124 42, 128 32 L128 44 C 120 50, 100 50, 92 44 Z" fill="#1a1a1a"/>
+          </svg>
+          <div class="badge" id="dealerName">—</div>
+        </div>
+
+        <svg id="felt" viewBox="0 0 1280 760" aria-hidden="true">
+          <defs>
+            <radialGradient id="feltG" cx="50%" cy="25%" r="75%">
+              <stop offset="0" stop-color="#1f7a4a"/><stop offset=".55" stop-color="#14603a"/><stop offset="1" stop-color="#0b3f25"/>
+            </radialGradient>
+            <linearGradient id="railG" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#6b3a1c"/><stop offset=".5" stop-color="#3f200d"/><stop offset="1" stop-color="#2a1407"/>
+            </linearGradient>
+            <filter id="noise"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" result="n"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .07"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter>
+            <path id="arcBJ" d="M270 372 A 1100 1100 0 0 0 1010 372"/>
+            <path id="arcRule" d="M290 402 A 1100 1100 0 0 0 990 402"/>
+            <path id="arcIns" d="M380 462 A 1100 1100 0 0 0 900 462"/>
+          </defs>
+          <path d="M14 150 L1266 150 A 626 590 0 0 1 14 150 Z" fill="url(#railG)"/>
+          <path d="M40 150 L1240 150 A 600 562 0 0 1 40 150 Z" fill="url(#feltG)" filter="url(#noise)"/>
+          <path d="M40 150 L1240 150 A 600 562 0 0 1 40 150 Z" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="4"/>
+          <path d="M14 150 L1266 150" stroke="#2a1407" stroke-width="6"/>
+          <g class="print">
+            <text class="p-big" text-anchor="middle"><textPath href="#arcBJ" startOffset="50%" id="printBJ">BLACKJACK PAYE 3 POUR 2</textPath></text>
+            <text class="p-small" text-anchor="middle"><textPath href="#arcRule" startOffset="50%" id="printRule">LE CROUPIER TIRE À 16 ET RESTE À TOUS LES 17</textPath></text>
+            <text class="p-ins" text-anchor="middle"><textPath href="#arcIns" startOffset="50%" id="printIns">— ASSURANCE PAYE 2 POUR 1 —</textPath></text>
+          </g>
+        </svg>
+
+        <div id="tray" class="tray"></div>
+        <div id="shoe" class="shoe"><div class="shoe-stack"></div><div class="shoe-mouth"></div><div class="shoe-cut"></div></div>
+        <div id="discard" class="discard"><div class="discard-stack"></div></div>
+        <div id="seats"></div>
+        <div id="chipLayer"></div>
+        <div id="cardLayer"></div>
+        <div id="dealerTotal" class="total-pill" hidden></div>
+        <svg id="arms" viewBox="0 0 1280 760" aria-hidden="true"></svg>
+        <div id="bubble" class="bubble" hidden></div>
+        <div id="overlay" hidden></div>
+        <div id="toasts"></div>
+      </div>
+    </div>
+
+    <footer id="hud">
+      <div id="rack" class="rack"></div>
+      <div id="ctx" class="ctx"></div>
+    </footer>
+  </div>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-card">
+      <button class="modal-x" data-close>✕</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="engine.js?v=1"></script>
+  <script src="app.js?v=2"></script>
+  <script type="module" src="controls.js?v=1"></script>
+</body>
+</html>
