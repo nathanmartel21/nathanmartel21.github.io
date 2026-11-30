@@ -223,3 +223,6 @@ button { font: inherit; color: inherit; }
 .three #dealerPlate::before { content: "Croupier · "; color: #ddd; font-weight: 400; }
 
 .guest [data-open="invite"], .guest [data-open="rules"], .guest [data-open="players"], .guest [data-open="fair"], .guest [data-open="log"] { display: none; }
+.three .plabel { scale: 1.05 2.1; } .three .total-pill { scale: 1.2 2.5; } .three .amt { scale: 1.1 2.2; }
+.three .bubble { left: 790px; top: 40px; }
+.three .plabel { margin-top: 20px; }
