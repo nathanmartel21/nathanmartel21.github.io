@@ -30,7 +30,7 @@
   const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K'];
   const SUITS = ['S', 'H', 'D', 'C'];
   const SUIT_SYM = { S: '♠', H: '♥', D: '♦', C: '♣' };
-  const RANK_LABEL = { T: '10' };
+  const RANK_LABEL = { T: '10', J: 'V', Q: 'D', K: 'R' };
   const rankOf = c => c[0];
   const suitOf = c => c[1];
   const isRed = c => c[1] === 'H' || c[1] === 'D';
@@ -116,31 +116,6 @@
   }
   const hiLo = c => { const v = cardValue(c); return v >= 2 && v <= 6 ? 1 : (v === 10 || v === 1) ? -1 : 0; };
 
-  // ---------------------------------------------------------------- Side bets
-  /** Perfect Pairs on the player's first two cards. */
-  function perfectPairs(c1, c2) {
-    if (rankOf(c1) !== rankOf(c2)) return null;
-    if (suitOf(c1) === suitOf(c2)) return { name: 'Paire parfaite', mult: 25 };
-    if (isRed(c1) === isRed(c2)) return { name: 'Paire de couleur', mult: 12 };
-    return { name: 'Paire mixte', mult: 6 };
-  }
-  const STRAIGHT_IDX = { A: 1, T: 10, J: 11, Q: 12, K: 13 };
-  /** 21+3: the player's two cards + dealer up card as a 3-card poker hand. */
-  function twentyOnePlus3(c1, c2, up) {
-    const cs = [c1, c2, up];
-    const flush = cs.every(c => suitOf(c) === suitOf(c1));
-    const trips = cs.every(c => rankOf(c) === rankOf(c1));
-    const n = cs.map(c => STRAIGHT_IDX[rankOf(c)] || +rankOf(c)).sort((a, b) => a - b);
-    const seq = a => a[1] === a[0] + 1 && a[2] === a[1] + 1;
-    const straight = !trips && (seq(n) || (n[0] === 1 && n[1] === 12 && n[2] === 13));
-    if (trips && flush) return { name: 'Brelan couleur', mult: 100 };
-    if (straight && flush) return { name: 'Quinte flush', mult: 40 };
-    if (trips) return { name: 'Brelan', mult: 30 };
-    if (straight) return { name: 'Suite', mult: 10 };
-    if (flush) return { name: 'Couleur', mult: 5 };
-    return null;
-  }
-
   // ---------------------------------------------------------------- Basic strategy
   /** Multi-deck basic strategy. Returns 'H','S','D','P' or 'R', already
    * falling back to a legal move when the ideal one is not allowed. */
@@ -195,6 +170,6 @@
     RANKS, SUITS, SUIT_SYM, rankOf, suitOf, isRed, label, cardValue, freshShoe,
     fisherYates, riffle, strip, physicalShuffle, cutAt, sha256Hex, commitString,
     handValue, isNatural, handText, dealerMustHit, hiLo,
-    perfectPairs, twentyOnePlus3, strategy,
+    strategy,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

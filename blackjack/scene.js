@@ -250,22 +250,66 @@ export async function init({ stage, plane }) {
     const dt = Math.min(.1, (now - t0) / 1000); t0 = now;
     if (dirty) drawBack();
     R.clear();
-    if (cur) pose(cur, (now - T0) / 1000, dt);
+    if (filmOn) filmFrame(now, dt); else if (cur) pose(cur, (now - T0) / 1000, dt);
     R.render(fs, cam);
   }
 
+  // ================================================================ filmed dealer (optional local clip)
+  // assets/local/dealer.webm: colour on the left half, matte on the right half.
+  const SEG = { idle: [8.45, 9.2, .4], talk: [9.9, 12.6, 1], deal: [3.05, 6.3, 1.25], pay: [13, 15.6, 1] };
+  let film = null, filmOn = false;
+  async function loadFilm() {
+    if (film) return film;
+    const url = URL.createObjectURL(await (await fetch(asset('local/dealer.webm'))).blob()); // blob: seekable on any server
+    const mk = () => new Promise((ok, ko) => { const v = document.createElement('video'); v.muted = v.playsInline = true; v.preload = 'auto'; v.src = url; v.oncanplaythrough = () => ok(v); v.onerror = () => ko(new Error('pas de croupier filmé')); });
+    const vs = await Promise.all([mk(), mk()]);
+    const tx = vs.map(v => { const t = new T.VideoTexture(v); t.minFilter = t.magFilter = T.LinearFilter; t.generateMipmaps = false; return t; });
+    const size = .8, mat = new T.ShaderMaterial({ transparent: true, premultipliedAlpha: true, toneMapped: false, depthWrite: false,
+      uniforms: { a: { value: tx[0] }, b: { value: tx[1] }, k: { value: 0 } },
+      vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: `varying vec2 u;uniform sampler2D a,b;uniform float k;
+        vec4 g(sampler2D t){vec3 c=texture2D(t,vec2(u.x*.498+.001,u.y)).rgb;float m=smoothstep(.12,.92,texture2D(t,vec2(.501+u.x*.498,u.y)).r);c.g=min(c.g,max(c.r,c.b)*1.04);return vec4(pow(c,vec3(.88))*vec3(1.06,1.,.93)*m,m);}
+        void main(){gl_FragColor=mix(g(a),g(b),k);}` });
+    const mesh = new T.Mesh(new T.PlaneGeometry(size, size), mat);
+    mesh.position.set(0, size / 2 - .035, -.1); mesh.lookAt(cam.position.x, mesh.position.y + .12, cam.position.z);
+    return film = { vs, mat, mesh, cur: 0, seg: null, fade: 1, busyUntil: 0, want: 'idle' };
+  }
+  function play(name) {
+    const f = film, [s, , r] = SEG[name], n = 1 - f.cur, v = f.vs[n];
+    if (f.pending) return; f.pending = true;
+    v.currentTime = s; v.playbackRate = r;
+    const go = () => { v.removeEventListener('seeked', go); v.play().catch(() => {}); f.cur = n; f.seg = name; f.fade = 0; f.pending = false; };
+    v.addEventListener('seeked', go);
+  }
+  function filmFrame(now, dt) {
+    const f = film, v = f.vs[f.cur];
+    const moving = ['L', 'R'].some(s => hands[s].t.distanceTo(restPos(s)) > .06);
+    const want = moving ? (S0.pay ? 'pay' : 'deal') : now < talkUntil ? 'talk' : 'idle';
+    f.fade = Math.min(1, f.fade + dt / .13);
+    f.mat.uniforms.k.value = f.cur === 1 ? f.fade : 1 - f.fade;
+    if (f.fade >= 1) { f.vs[1 - f.cur].pause();
+      const hold = now - (f.since || 0) < 700;
+      if (!f.seg || v.currentTime >= SEG[f.seg][1] - .15 * SEG[f.seg][2] || (want !== f.seg && !hold)) { if (!f.pending) f.since = now; play(want); } }
+  }
+  const S0 = { pay: false };
   let idx = -1;
   const api = {
     project, setShoe, setDiscard, resize,
-    hand(s, x, y) { hands[s].t.copy(P(x, y)); },
+    hand(s, x, y) { hands[s].t.copy(P(x, y)); S0.pay = s === 'L'; },
     handAt(s) { const p = hands[s].t; return { x: p.x / K + 640, y: p.z / K + 150 }; },
     rest: { L: { x: 560, y: 258 }, R: { x: 720, y: 258 } },
     talk(ms) { talkUntil = performance.now() + ms; },
-    async dealer(i) { const d = await loadModel(i); if (cur) fs.remove(cur.root); cur = d; idx = i; fs.add(d.root); blinkAt = (performance.now() - T0) / 1000 + 1; },
-    count: MODELS.length, get index() { return idx; },
+    async dealer(i) {
+      if (i === MODELS.length) { const f = await loadFilm(); if (cur) fs.remove(cur.root); cur = null; fs.add(f.mesh); filmOn = true; idx = i; return; }
+      const d = await loadModel(i); if (filmOn) { fs.remove(film.mesh); film.vs.forEach(v => v.pause()); filmOn = false; } if (cur) fs.remove(cur.root); cur = d; idx = i; fs.add(d.root); blinkAt = (performance.now() - T0) / 1000 + 1; },
+    get count() { return MODELS.length + (hasFilm ? 1 : 0); }, get index() { return idx; },
   };
+  front.addEventListener('webglcontextrestored', () => { dirty = true; });
   resize();
-  await api.dealer(new URLSearchParams(location.search).get('croupier') | 0);
+  const pick = new URLSearchParams(location.search).get('croupier');
+  let hasFilm = false;
+  if (pick === null || +pick === MODELS.length) { try { const r = await fetch(asset('local/dealer.webm'), { method: 'HEAD' }); hasFilm = r.ok; if (hasFilm) await api.dealer(MODELS.length); } catch { hasFilm = false; } }
+  if (!filmOn) await api.dealer((pick | 0) % MODELS.length);
   addEventListener('resize', resize); new ResizeObserver(resize).observe(stage.parentElement);
   stage.classList.add('three');
   requestAnimationFrame(frame);

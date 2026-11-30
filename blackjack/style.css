@@ -221,3 +221,5 @@ button { font: inherit; color: inherit; }
 .three #dealerPlate { display: block; position: absolute; left: 18px; top: 14px; z-index: 12; padding: 4px 12px; border-radius: 20px; background: rgba(0,0,0,.5); color: var(--gold2); font: 600 13px var(--font); }
 .three #dealerPlate:empty { display: none; }
 .three #dealerPlate::before { content: "Croupier · "; color: #ddd; font-weight: 400; }
+
+.guest [data-open="invite"], .guest [data-open="rules"], .guest [data-open="players"], .guest [data-open="fair"], .guest [data-open="log"] { display: none; }

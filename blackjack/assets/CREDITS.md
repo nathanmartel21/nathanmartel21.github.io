@@ -24,3 +24,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Filmed dealer (assets/local/, NOT committed): Mixkit clip 28287, keyed and mirrored. Read the licence on
+https://mixkit.co/free-stock-video/man-talking-head-on-on-a-chroma-background-28287/ and the Envato Acceptable Use
+Policy before publishing it (identifiable person in a gambling setting).

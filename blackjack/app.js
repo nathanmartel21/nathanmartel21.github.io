@@ -2,20 +2,21 @@
 'use strict';
 (() => {
   const $ = s => document.querySelector(s);
+  const G = { guest: new URLSearchParams(location.search).get('table'), net: null, pid: null, waits: new Map(), cards: new Map(), seq: 0 };
   const B = window.BJ;
   const stage = $('#stage');
   const cardLayer = $('#cardLayer'), chipLayer = $('#chipLayer'), toastLayer = $('#toasts');
 
   // ================================================================ settings / storage
   const DEFAULTS = {
-    decks: 6, penetration: 0.75, h17: false, hole: 'peek', bjPays: '3:2',
+    decks: 6, penetration: 0.75, h17: false, hole: 'enhc', bjPays: '3:2',
     doubleOn: 'any', das: true, maxHands: 4, resplitAces: false, hitSplitAces: false,
-    splitByValue: true, surrender: 'late', insurance: true, charlie: 0, burn: true,
-    minBet: 5, maxBet: 1000, sideMax: 100, sidePP: true, side213: true,
+    splitByValue: true, surrender: 'none', insurance: true, charlie: 0, burn: 5,
+    minBet: 5, maxBet: 1000,
     algo: 'crypto', speed: 1, showCount: false, showHint: false, sound: true, voice: false,
     dealerEvery: 3,
   };
-  const LS = { settings: 'bj.v1.settings', players: 'bj.v1.players', seats: 'bj.v1.seats', history: 'bj.v1.history' };
+  const LS = { settings: 'bj.v2.settings', players: 'bj.v1.players', seats: 'bj.v1.seats', history: 'bj.v1.history' };
   const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
@@ -38,20 +39,23 @@
   }
   const savedSeats = load(LS.seats, null);
   for (let i = 0; i < 7; i++) S.seats.push(mkSeat(savedSeats ? savedSeats[i] : [null, S.players[1].id, null, S.players[0].id, null, S.players[2].id, null][i]));
+  if (G.guest) { S.players = []; S.seats.forEach(s => (s.pid = null)); }
+  S.players.forEach(p => { if (p.remote) S.seats.forEach(s => { if (s.pid === p.id) s.pid = null; }); });
   S.seats.forEach(s => { if (s.pid && !S.players.find(p => p.id === s.pid)) s.pid = null; });
 
   function mkPlayer(name, bank, bot) {
     return { id: B.randHex(6), name, bank, bot, stats: { hands: 0, w: 0, l: 0, p: 0, bj: 0, net: 0, start: bank } };
   }
-  function mkSeat(pid) { return { pid: pid || null, bet: 0, pp: 0, t3: 0, ins: 0, hands: [], last: null, lost: 0 }; }
+  function mkSeat(pid) { return { pid: pid || null, bet: 0, ins: 0, hands: [], last: null, lost: 0 }; }
   const player = seat => S.players.find(p => p.id === seat.pid);
-  const saveSettings = () => store(LS.settings, S.settings);
+  const saveSettings = () => G.guest || store(LS.settings, S.settings);
   /** Persist bankrolls; chips currently on the table are counted back so a reload never loses money. */
   function savePlayers() {
+    if (G.guest) return;
     const onTable = {};
     S.seats.forEach(s => {
       if (!s.pid) return;
-      let t = s.pp + s.t3 + s.ins + (s.hands.length ? s.hands.reduce((a, h) => a + (h.settled ? 0 : h.bet), 0) : s.bet);
+      let t = s.ins + (s.hands.length ? s.hands.reduce((a, h) => a + (h.settled ? 0 : h.bet), 0) : s.bet);
       onTable[s.pid] = (onTable[s.pid] || 0) + t;
     });
     store(LS.players, S.players.map(p => Object.assign({}, p, { bank: p.bank + (onTable[p.id] || 0) })));
@@ -99,7 +103,6 @@
       SEATS.push({
         P, inn, tg,
         anchor: at(104, 0),
-        pp: at(-24, 54), t3: at(-24, -54),
         ins: at(62, 58),
         label: at(-74, 0),
         rot: Math.atan2(inn.x, -inn.y) * 180 / Math.PI * 0.35,
@@ -156,6 +159,7 @@
   let G3 = null; // 3D scene (scene.js); stays null without WebGL and the flat table is used
   let lastSay = null;
   function say(text, ms = 2600) {
+    if (G.net && !G.guest) G.net.all({ t: 'say', text, ms });
     const b = $('#bubble'); b.textContent = text; b.hidden = false;
     b.style.animation = 'none'; void b.offsetWidth; b.style.animation = '';
     if (G3) G3.talk(Math.min(ms, 350 + text.length * 55));
@@ -168,6 +172,7 @@
     }
   }
   function toast(x, y, text, cls = 'info') {
+    if (G.net && !G.guest) G.net.all({ t: 'toast', x, y, text, cls });
     if (G3) ({ x, y } = G3.project(x, y));
     const t = el('div', 'toast ' + cls, esc(text)); t.style.left = x + 'px'; t.style.top = y + 'px';
     toastLayer.appendChild(t); setTimeout(() => t.remove(), 2000);
@@ -320,7 +325,7 @@
     }
     inner.append(front, el('div', 'face back'));
     c.appendChild(inner);
-    c.dataset.code = code || '';
+    c.dataset.code = code || ''; c._id = ++G.seq;
     cardLayer.appendChild(c);
     return c;
   }
@@ -331,6 +336,7 @@
   function flip(c, up = true) { c.classList.toggle('up', up); sfx.flip(); }
   async function slideCard(c, to, ms, arm) {
     const f = c._p || { x: SHOE.x, y: SHOE.y, rot: -14, sc: 1 };
+    c._to = to;
     await tween(ms, e => {
       const x = lerp(f.x, to.x, e), y = lerp(f.y, to.y, e);
       placeCard(c, x, y, lerp(f.rot, to.rot ?? 0, e), lerp(f.sc, to.sc ?? 1, e), Math.sin(e * Math.PI) * 10);
@@ -413,7 +419,8 @@
     await loadShoeAnimation();
     updateShoeVisual();
     log(`Nouveau sabot n°${S.shoeNo} (${decks} jeux, ${S.settings.algo === 'crypto' ? 'Fisher-Yates crypto' : 'mélange physique'}), coupe par ${who} à ${idx}, empreinte ${hash.slice(0, 16)}…`);
-    if (S.settings.burn) await burnCard();
+    for (let k = 0; k < S.settings.burn; k++) await burnCard(k);
+    if (S.settings.burn) await restHands();
   }
 
   function pileEl(x, y, n) {
@@ -466,19 +473,18 @@
     updateShoeVisual();
     await restHands();
   }
-  async function burnCard() {
+  async function burnCard(k = 0) {
     const code = draw(); S.discards.push(code);
     const c = makeCard(code); placeCard(c, SHOE.x - 40, SHOE.y + 4, -14);
-    say('Première carte brûlée.', 1600);
+    if (!k) say(S.settings.burn > 1 ? `Je brûle ${S.settings.burn} cartes.` : 'Première carte brûlée.', 1800);
     await moveHand('R', SHOE.x - 40, SHOE.y + 4, 200);
     sfx.card();
     await slideCard(c, { x: 640, y: 236, rot: 0 }, 420, 'R');
     await slideCard(c, { x: DISCARD.x, y: DISCARD.y, rot: 10 }, 520, 'L');
     c.remove(); updateShoeVisual();
-    await restHands();
   }
   function askCut() {
-    const seated = S.seats.map(s => player(s)).filter(Boolean);
+    const seated = G.guest ? [S.players.find(p => p.id === G.pid)].filter(Boolean).map(p => ({ ...p, remote: false })) : S.seats.map(s => player(s)).filter(Boolean);
     const humans = seated.filter(p => !p.bot);
     const cutter = humans.length ? B.pick(humans) : seated.length ? B.pick(seated) : null;
     const name = cutter ? cutter.name : S.dealerName;
@@ -507,7 +513,8 @@
       ov.querySelector('#cutRand').onclick = () => { f = min + B.randFloat() * (max - min); show(); };
       ov.querySelector('#cutGo').onclick = done;
       if (cutter) say(`${name}, la coupe s'il vous plaît.`);
-      if (!cutter || cutter.bot) {
+      if (cutter && cutter.remote) { ov.querySelectorAll('button').forEach(b => (b.disabled = true)); deck.style.pointerEvents = 'none'; remote(cutter, { t: 'cut', name, hash: S.current.hash, total: S.total }, 30000).then(v => { f = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : f; show(); done(); }); }
+      else if (!cutter || cutter.bot) {
         ov.querySelectorAll('button').forEach(b => (b.disabled = true));
         let t = 0; const target = min + B.randFloat() * (max - min), from = f;
         const iv = setInterval(() => { t += .08; f = lerp(from, target, ease(Math.min(1, t))); show(); if (t >= 1) { clearInterval(iv); setTimeout(done, 400 * sp()); } }, 40);
@@ -551,7 +558,7 @@
     S.seats.forEach((seat, i) => {
       const g = SEATS[i];
       const put = (k, a, p) => { if (a > 0) { setStack(k, a, p); live.add(k); } };
-      put(`${i}pp`, seat.pp, g.pp); put(`${i}t3`, seat.t3, g.t3); put(`${i}ins`, seat.ins, g.ins);
+      put(`${i}ins`, seat.ins, g.ins);
       if (seat.hands.length) seat.hands.forEach((h, hi) => { if (!h.settled && !h.hidden) put(`${i}h${hi}`, h.bet, handChipPos(i, hi)); });
       else put(`${i}h0`, seat.bet, g.P);
     });
@@ -559,8 +566,6 @@
     S.seats.forEach((seat, i) => {
       const root = document.getElementById('seat' + i);
       root.querySelector('.main').classList.toggle('has', !!(seat.bet || seat.hands.length));
-      root.querySelector('.pp').classList.toggle('has', !!seat.pp);
-      root.querySelector('.t3').classList.toggle('has', !!seat.t3);
     });
   }
   async function flyStack(amount, from, to, arm, ms = 380) {
@@ -583,17 +588,13 @@
       const d = el('div', 'seat'); d.id = 'seat' + i;
       d.innerHTML = `
         <div class="spot main" data-n="${i + 1}" style="left:${g.P.x}px;top:${g.P.y}px"></div>
-        <div class="spot side pp" style="left:${g.pp.x}px;top:${g.pp.y}px">PAIRES</div>
-        <div class="spot side t3" style="left:${g.t3.x}px;top:${g.t3.y}px">21+3</div>
         <div class="plabel" style="left:${g.label.x}px;top:${g.label.y}px"></div>`;
       d.querySelector('.main').addEventListener('click', () => spotClick(i, 'bet'));
-      d.querySelector('.pp').addEventListener('click', () => spotClick(i, 'pp'));
-      d.querySelector('.t3').addEventListener('click', () => spotClick(i, 't3'));
-      d.querySelectorAll('.spot').forEach(sp => sp.addEventListener('contextmenu', e => { e.preventDefault(); clearSpot(i, sp.classList.contains('pp') ? 'pp' : sp.classList.contains('t3') ? 't3' : 'bet'); }));
+      d.querySelectorAll('.spot').forEach(sp => sp.addEventListener('contextmenu', e => { e.preventDefault(); clearSpot(i); }));
       d.querySelector('.plabel').addEventListener('click', e => {
         if (e.target.classList.contains('leave')) leaveSeat(i);
-        else if (S.seats[i].pid && S.phase === 'betting') { S.activeSeat = i; renderSeats(); renderCtx(); }
-        else if (!S.seats[i].pid) openSit(i);
+        else if (S.seats[i].pid && S.phase === 'betting' && mine(player(S.seats[i]))) { S.activeSeat = i; renderSeats(); renderCtx(); }
+        else if (!S.seats[i].pid) spotClick(i);
       });
       root.appendChild(d);
     });
@@ -604,47 +605,50 @@
       d.classList.toggle('empty', !p);
       d.classList.toggle('active', S.phase === 'betting' && S.activeSeat === i && !!p);
       d.classList.toggle('turn', S.turn && S.turn.i === i);
-      d.querySelector('.pp').style.display = S.settings.sidePP && p ? '' : 'none';
-      d.querySelector('.t3').style.display = S.settings.side213 && p ? '' : 'none';
       d.querySelector('.plabel').innerHTML = p
-        ? `<span class="nm">${esc(p.name)}</span>${p.bot ? ' <span class="bot">🤖</span>' : ''}${S.phase === 'betting' ? '<span class="leave" title="Quitter la place">✕</span>' : ''}<br><span class="bk">${fmt(p.bank)}</span>`
+        ? `<span class="nm">${esc(p.name)}</span>${p.bot ? ' <span class="bot">🤖</span>' : ''}${p.remote && !G.guest ? ' 🌐' : ''}${p.ready && S.phase === 'betting' ? ' ✓' : ''}${S.phase === 'betting' && (!G.guest || mine(p)) ? '<span class="leave" title="Quitter la place">✕</span>' : ''}<br><span class="bk">${fmt(p.bank)}</span>`
         : `<span class="bot">Place libre</span>`;
     });
     renderChips();
   }
 
   // ================================================================ betting
-  function spotClick(i, kind) {
-    const seat = S.seats[i];
-    if (!seat.pid) { if (S.phase === 'betting' || S.phase === 'boot') openSit(i); return; }
-    if (S.phase !== 'betting') return;
-    const p = player(seat);
-    S.activeSeat = i;
-    if (kind !== 'bet' && !seat.bet) { toast(SEATS[i].P.x, SEATS[i].P.y - 50, 'Misez d’abord le principal'); renderSeats(); renderCtx(); return; }
-    const amt = S.chip, max = kind === 'bet' ? S.settings.maxBet : S.settings.sideMax;
-    if (p.bank < amt) { toast(SEATS[i].P.x, SEATS[i].P.y - 50, 'Fonds insuffisants', 'lose'); return; }
-    if (seat[kind] + amt > max) { toast(SEATS[i].P.x, SEATS[i].P.y - 50, `Mise max ${fmt(max)}`); return; }
-    p.bank -= amt; seat[kind] += amt; sfx.chip();
-    renderSeats(); renderCtx(); savePlayers();
+  /** Money moves: shared by the local UI and by guests' requests. Returns an error text or null. */
+  function placeBet(i, amt) {
+    const seat = S.seats[i], p = player(seat);
+    if (p.bank < amt) return 'Fonds insuffisants';
+    if (seat.bet + amt > S.settings.maxBet) return `Mise max ${fmt(S.settings.maxBet)}`;
+    p.bank -= amt; seat.bet += amt; p.ready = false; sfx.chip();
+    renderSeats(); renderCtx(); savePlayers(); return null;
   }
-  function clearSpot(i, kind) {
-    if (S.phase !== 'betting') return;
-    const seat = S.seats[i], p = player(seat); if (!p) return;
-    const kinds = kind ? (kind === 'bet' ? ['bet', 'pp', 't3'] : [kind]) : ['bet', 'pp', 't3'];
-    kinds.forEach(k => { p.bank += seat[k]; seat[k] = 0; });
+  function refund(i) { const seat = S.seats[i], p = player(seat); if (!p) return; p.bank += seat.bet; seat.bet = 0; p.ready = false; }
+  function rebetFor(ok, mult) {
+    S.seats.forEach(seat => {
+      const p = player(seat); if (!p || p.bot || !seat.last || !ok(p)) return;
+      const add = Math.min(seat.last.bet * mult, S.settings.maxBet) - seat.bet;
+      if (add > 0 && p.bank >= add) { p.bank -= add; seat.bet += add; }
+    });
     sfx.chip(); renderSeats(); renderCtx(); savePlayers();
+  }
+  const mine = p => !!p && (G.guest ? p.id === G.pid : !p.remote);
+  function spotClick(i) {
+    const seat = S.seats[i];
+    if (S.phase !== 'betting' && !(S.phase === 'boot' && !seat.pid)) return;
+    if (!seat.pid) { if (G.guest) G.net.send({ t: 'sit', i }); else openSit(i); return; }
+    if (!mine(player(seat))) { toast(SEATS[i].P.x, SEATS[i].P.y - 50, 'Ce n’est pas votre place'); return; }
+    S.activeSeat = i;
+    if (G.guest) { G.net.send({ t: 'bet', i, v: S.chip }); renderSeats(); renderCtx(); return; }
+    const err = placeBet(i, S.chip); if (err) toast(SEATS[i].P.x, SEATS[i].P.y - 50, err, 'lose');
+  }
+  function clearSpot(i) {
+    if (S.phase !== 'betting' || i < 0 || !mine(player(S.seats[i]))) return;
+    if (G.guest) { G.net.send({ t: 'clear', i }); return; }
+    refund(i); sfx.chip(); renderSeats(); renderCtx(); savePlayers();
   }
   function rebet(mult = 1) {
     if (S.phase !== 'betting') return;
-    S.seats.forEach((seat, i) => {
-      const p = player(seat); if (!p || p.bot || !seat.last) return;
-      for (const k of ['bet', 'pp', 't3']) {
-        const want = Math.min(seat.last[k] * mult, k === 'bet' ? S.settings.maxBet : S.settings.sideMax);
-        const add = want - seat[k];
-        if (add > 0 && p.bank >= add && (k === 'bet' || S.settings[k === 'pp' ? 'sidePP' : 'side213'])) { p.bank -= add; seat[k] = want; }
-      }
-    });
-    sfx.chip(); renderSeats(); renderCtx(); savePlayers();
+    if (G.guest) { G.net.send({ t: 'rebet', m: mult }); return; }
+    rebetFor(p => !p.remote, mult);
   }
   async function botBets() {
     for (let i = 0; i < 7; i++) {
@@ -659,16 +663,15 @@
       await flyStack(bet, SEATS[i].label, SEATS[i].P, null, 260);
       if (S.phase !== 'betting' || seat.bet) return;
       p.bank -= bet; seat.bet = bet;
-      for (const [k, on] of [['pp', S.settings.sidePP], ['t3', S.settings.side213]]) {
-        if (on && B.randInt(4) === 0 && p.bank >= min) { const v = Math.min(min, S.settings.sideMax); p.bank -= v; seat[k] = v; }
-      }
       renderSeats(); renderCtx();
     }
   }
   async function enterBetting() {
     S.phase = 'betting'; S.turn = null;
-    const humans = S.seats.map((s, i) => [s, i]).filter(([s]) => player(s) && !player(s).bot);
-    if (S.activeSeat < 0 || !S.seats[S.activeSeat].pid || player(S.seats[S.activeSeat]).bot) S.activeSeat = humans.length ? humans[0][1] : -1;
+    S.seats.forEach((s, i) => { const p = player(s); if (p && p.remote && !(G.net && G.net.has(p.id))) { refund(i); s.pid = null; } });
+    const humans = S.seats.map((s, i) => [s, i]).filter(([s]) => player(s) && !player(s).bot && mine(player(s)));
+    S.players.forEach(p => { p.ready = false; });
+    if (S.activeSeat < 0 || !S.seats[S.activeSeat].pid || player(S.seats[S.activeSeat]).bot || !mine(player(S.seats[S.activeSeat]))) S.activeSeat = humans.length ? humans[0][1] : -1;
     renderSeats(); renderCtx();
     say('Faites vos jeux, messieurs-dames.');
     botBets();
@@ -695,19 +698,20 @@
     if (S.phase === 'betting') {
       const seat = S.seats[S.activeSeat], p = seat && player(seat);
       const total = S.seats.reduce((a, s) => a + s.bet, 0);
-      const anyLast = S.seats.some(s => s.last && player(s) && !player(s).bot);
-      ctx.innerHTML = `<div class="msg">${p ? `Place <b>${S.activeSeat + 1}</b> · <b>${esc(p.name)}</b> (${fmt(p.bank)}) — mise ${fmt(seat.bet)}${seat.pp ? ` · Paires ${fmt(seat.pp)}` : ''}${seat.t3 ? ` · 21+3 ${fmt(seat.t3)}` : ''}` : 'Cliquez sur une place libre (+) pour vous asseoir.'}
+      const anyLast = S.seats.some(s => s.last && mine(player(s)) && !player(s).bot);
+      ctx.innerHTML = `<div class="msg">${p ? `Place <b>${S.activeSeat + 1}</b> · <b>${esc(p.name)}</b> (${fmt(p.bank)}) — mise ${fmt(seat.bet)}` : 'Cliquez sur une place libre (+) pour vous asseoir.'}
           <br><small>Jeton ${fmt(S.chip)} · clic = miser · clic droit = retirer · mise ${fmt(S.settings.minBet)}–${fmt(S.settings.maxBet)}</small></div>
         <button class="btn" id="bClear" ${p ? '' : 'disabled'}>Effacer</button>
         <button class="btn" id="bRebet" ${anyLast ? '' : 'disabled'}>Remiser<kbd>B</kbd></button>
         <button class="btn" id="bDouble" ${anyLast ? '' : 'disabled'}>Remiser ×2</button>
         <button class="btn" id="bShuffle" title="Mélanger maintenant">Mélanger</button>
         <button class="btn gold" id="bDeal" ${total ? '' : 'disabled'}>Distribuer<kbd>␣</kbd></button>`;
+      if (G.guest) { const me = S.players.find(x => x.id === G.pid); ctx.querySelector('#bShuffle').remove(); const d = ctx.querySelector('#bDeal'); d.textContent = me && me.ready ? 'Prêt ✓' : 'Je suis prêt'; d.disabled = !S.seats.some(s => s.pid === G.pid && s.bet); }
       ctx.querySelector('#bClear').onclick = () => clearSpot(S.activeSeat);
       ctx.querySelector('#bRebet').onclick = () => rebet(1);
       ctx.querySelector('#bDouble').onclick = () => rebet(2);
       ctx.querySelector('#bDeal').onclick = startRound;
-      ctx.querySelector('#bShuffle').onclick = shuffleNow;
+      if (!G.guest) ctx.querySelector('#bShuffle').onclick = shuffleNow;
       return;
     }
     const c = S.ctx || { msg: '', buttons: [] };
@@ -719,7 +723,8 @@
     });
   }
   /** Ask the HUD for a choice. Resolves with the chosen button value. */
-  function ask(msg, buttons) {
+  function ask(msg, buttons, p) {
+    if (p && p.remote) return askRemote(msg, buttons, p);
     return new Promise(res => {
       S.keymap = {};
       const bs = buttons.map(b => {
@@ -731,7 +736,7 @@
     });
   }
   async function shuffleNow() {
-    if (S.phase !== 'betting') return;
+    if (S.phase !== 'betting' || G.guest) return;
     // bets stay on the layout during the shuffle
     await newShoe(); await enterBetting();
   }
@@ -867,11 +872,11 @@
 
   // ================================================================ the round
   async function startRound() {
+    if (G.guest) { if (S.phase === 'betting') G.net.send({ t: 'ready' }); return; }
     if (S.phase !== 'betting' || S.busy) return;
     const playing = [];
     S.seats.forEach((s, i) => {
       const p = player(s); if (!p) return;
-      if (!s.bet && (s.pp || s.t3)) { p.bank += s.pp + s.t3; s.pp = s.t3 = 0; }
       if (s.bet) playing.push(i);
     });
     if (!playing.length) { say('Faites vos jeux, messieurs-dames.'); renderSeats(); return; }
@@ -891,10 +896,10 @@
 
   async function playRound(playing) {
     S.phase = 'deal'; renderSeats();
-    playing.forEach(i => { const s = S.seats[i]; s.last = { bet: s.bet, pp: s.pp, t3: s.t3 }; s.hands = [newHand(s.bet)]; s.ins = 0; s.lost = 0; player(s).stats.hands++; });
+    playing.forEach(i => { const s = S.seats[i]; s.last = { bet: s.bet }; s.hands = [newHand(s.bet)]; s.ins = 0; s.lost = 0; player(s).stats.hands++; });
     savePlayers();
     setCtx('Distribution…');
-    say('Rien ne va plus !', 1500);
+    say('Les jeux sont faits, rien ne va plus.', 1500);
     log(`— Nouvelle donne · ${playing.map(i => `${player(S.seats[i]).name} ${fmt(S.seats[i].bet)}`).join(', ')}`);
     await wait(500);
 
@@ -903,8 +908,6 @@
     for (const i of playing) await dealTo(i, 0);
     if (!enhc()) await dealDealer(false);
     await restHands();
-
-    await sideBets(playing);
 
     const up = S.dealer.cards[0], upV = B.cardValue(up);
     if (upV === 1 && S.settings.insurance) await insurancePhase(playing);
@@ -939,33 +942,6 @@
     await finishRound();
   }
 
-  async function sideBets(playing) {
-    const up = S.dealer.cards[0];
-    for (const i of playing) {
-      const seat = S.seats[i], p = player(seat), [c1, c2] = seat.hands[0].cards, g = SEATS[i];
-      for (const [k, fn, label] of [['pp', () => B.perfectPairs(c1, c2), 'Paires'], ['t3', () => B.twentyOnePlus3(c1, c2, up), '21+3']]) {
-        if (!seat[k]) continue;
-        const r = fn(), stake = seat[k];
-        if (r) {
-          const win = stake * r.mult;
-          await flyStack(win, TRAY, { x: g[k].x + 24, y: g[k].y }, sideFor(g[k].x));
-          toast(g[k].x, g[k].y - 34, `${r.name} ${r.mult}:1 +${fmt(win)}`, 'big'); sfx.win();
-          seat[k] = 0; renderChips();
-          await flyStack(stake + win, g[k], g.label, null, 300);
-          p.bank += stake + win; p.stats.net += win;
-          log(`${p.name} : ${label} — ${r.name} (${r.mult}:1) +${fmt(win)}`);
-        } else {
-          seat[k] = 0; renderChips();
-          await flyStack(stake, g[k], TRAY, sideFor(g[k].x), 300);
-          p.stats.net -= stake;
-          log(`${p.name} : ${label} perdu −${fmt(stake)}`);
-        }
-        renderSeats();
-      }
-    }
-    await restHands();
-  }
-
   async function insurancePhase(playing) {
     say('Assurance, messieurs-dames ?');
     for (const i of playing) {
@@ -973,7 +949,7 @@
       S.turn = { i, hi: 0 }; renderSeats();
       if (B.isNatural(h.cards)) {
         const choice = p.bot ? 'no' : await ask(`<b>${esc(p.name)}</b> — vous avez blackjack et le croupier montre un As. <b>Even money</b> ? (gain garanti 1:1 au lieu de risquer l’égalité)`,
-          [{ label: 'Even money', value: 'em', cls: 'gold', key: 'y' }, { label: 'Non, je tente ' + S.settings.bjPays.replace(':', ' pour '), value: 'no', key: 'n' }]);
+          [{ label: 'Even money', value: 'em', cls: 'gold', key: 'y' }, { label: 'Non, je tente ' + S.settings.bjPays.replace(':', ' pour '), value: 'no', key: 'n' }], p);
         if (choice === 'em') { h.natural = true; await payHand(i, 0, 1, 'Even money'); await collectHand(i, 0); }
         continue;
       }
@@ -981,7 +957,7 @@
       if (amt <= 0 || p.bank < amt) continue;
       const tc = S.rc / Math.max(.25, (S.shoe.length - S.pos) / 52);
       const choice = p.bot ? (tc >= 3 ? 'ins' : 'no') : await ask(`<b>${esc(p.name)}</b> — assurance ? Mise ${fmt(amt)} (moitié de la mise), paie 2 pour 1 si le croupier a blackjack.`,
-        [{ label: `Assurer ${fmt(amt)}`, value: 'ins', key: 'y' }, { label: 'Non merci', value: 'no', cls: 'green', key: 'n' }]);
+        [{ label: `Assurer ${fmt(amt)}`, value: 'ins', key: 'y' }, { label: 'Non merci', value: 'no', cls: 'green', key: 'n' }], p);
       if (choice === 'ins') {
         p.bank -= amt;
         await flyStack(amt, SEATS[i].label, SEATS[i].ins, null, 280);
@@ -1021,7 +997,7 @@
       let choice;
       if (p.bot) choice = B.strategy(h.cards, S.dealer.cards[0], { canSurrender: true, h17: S.settings.h17 }) === 'R' ? 'r' : 'no';
       else choice = await ask(`<b>${esc(p.name)}</b> — <b>abandon anticipé</b> avant que le croupier vérifie son blackjack ? (vous récupérez la moitié)`,
-        [{ label: 'Abandonner', value: 'r', cls: 'red', key: 'r' }, { label: 'Continuer', value: 'no', key: 'n' }]);
+        [{ label: 'Abandonner', value: 'r', cls: 'red', key: 'r' }, { label: 'Continuer', value: 'no', key: 'n' }], p);
       if (choice === 'r') await doSurrender(i, 0, true);
     }
     S.turn = null; renderSeats();
@@ -1116,16 +1092,16 @@
       setCtx(`<b>${esc(p.name)}</b> 🤖 réfléchit… (${B.handText(h.cards)})`);
       return wait(550 + B.randInt(500)).then(() => (L[best] ? best : L.H ? 'H' : 'S'));
     }
-    const names = { H: 'Tirer', S: 'Rester', D: 'Doubler', P: 'Partager', R: 'Abandonner' };
+    const names = { H: 'Carte', S: 'Je reste', D: 'Doubler', P: 'Partager', R: 'Abandonner' };
     const hint = st.showHint ? ` · <span class="hint">Conseil : ${names[L[best] ? best : 'H']}</span>` : '';
     const multi = seat.hands.length > 1 ? ` · main ${hi + 1}/${seat.hands.length}` : '';
     return ask(`<b>${esc(p.name)}</b>${multi} — <b>${B.handText(h.cards)}</b> contre ${B.label(S.dealer.cards[0])}${hint}`, [
-      { label: 'Tirer', value: 'H', key: 'h', cls: 'green', disabled: !L.H },
-      { label: 'Rester', value: 'S', key: 's', cls: 'red' },
+      { label: 'Carte', value: 'H', key: 'h', cls: 'green', disabled: !L.H },
+      { label: 'Je reste', value: 'S', key: 's', cls: 'red' },
       { label: 'Doubler', value: 'D', key: 'd', cls: 'gold', disabled: !L.D },
       { label: 'Partager', value: 'P', key: 'p', disabled: !L.P },
       ...(st.surrender !== 'none' ? [{ label: 'Abandonner', value: 'R', key: 'r', disabled: !L.R }] : []),
-    ]);
+    ], p);
   }
   async function doSplit(i, hi) {
     const seat = S.seats[i], p = player(seat), h = seat.hands[hi];
@@ -1210,7 +1186,7 @@
     await collectCards(S.dealer.els); S.dealer = { cards: [], els: [] };
     $('#dealerTotal').hidden = true;
     await restHands();
-    S.seats.forEach(s => { s.hands = []; s.bet = 0; s.pp = 0; s.t3 = 0; s.ins = 0; });
+    S.seats.forEach(s => { s.hands = []; s.bet = 0; s.ins = 0; });
     renderSeats(); savePlayers();
     S.players.forEach(p => { if (!p.bot && p.bank < S.settings.minBet && S.seats.some(s => s.pid === p.id)) toast(640, 470, `${p.name} : plus assez de jetons — rechargez dans « Joueurs »`, 'info'); });
     if (S.cutReached) await newShoe();
@@ -1219,9 +1195,9 @@
     // something broke mid-round: give every unsettled stake back and clear the felt
     S.seats.forEach(s => {
       const p = player(s); if (!p) return;
-      const onTable = s.pp + s.t3 + s.ins + (s.hands.length ? s.hands.reduce((a, h) => a + (h.settled ? 0 : h.bet), 0) : 0);
+      const onTable = s.ins + (s.hands.length ? s.hands.reduce((a, h) => a + (h.settled ? 0 : h.bet), 0) : 0);
       p.bank += onTable; s.hands.forEach(h => { h.els.forEach(c => c.remove()); h.pill && h.pill.remove(); });
-      s.hands = []; s.bet = s.pp = s.t3 = s.ins = 0;
+      s.hands = []; s.bet = s.ins = 0;
     });
     S.dealer.els.forEach(c => c.remove()); S.dealer = { cards: [], els: [] };
     $('#dealerTotal').hidden = true;
@@ -1269,7 +1245,8 @@
   }
   function leaveSeat(i) {
     if (S.phase !== 'betting') return;
-    clearSpot(i); const p = player(S.seats[i]);
+    if (G.guest) { G.net.send({ t: 'leave', i }); return; }
+    refund(i); const p = player(S.seats[i]);
     S.seats[i].pid = null; if (S.activeSeat === i) S.activeSeat = -1;
     if (p) log(`${p.name} quitte la place ${i + 1}`);
     savePlayers(); renderSeats(); renderCtx();
@@ -1294,7 +1271,7 @@
       m.querySelectorAll('[data-top]').forEach(b => b.onclick = () => { const p = S.players.find(x => x.id === b.dataset.top); p.bank += 1000; p.stats.start += 1000; log(`${p.name} recharge 1000 €`); savePlayers(); renderSeats(); openPlayers(); });
       m.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
         if (S.phase !== 'betting' && S.seats.some(s => s.pid === b.dataset.del)) { alert('Ce joueur est en jeu : attendez la fin de la donne.'); return; }
-        S.seats.forEach((s, i) => { if (s.pid === b.dataset.del) { clearSpot(i); s.pid = null; } });
+        S.seats.forEach((s, i) => { if (s.pid === b.dataset.del) { refund(i); s.pid = null; } });
         S.players = S.players.filter(x => x.id !== b.dataset.del); savePlayers(); renderSeats(); renderCtx(); openPlayers();
       });
       m.querySelector('#apGo').onclick = () => {
@@ -1314,24 +1291,25 @@
     const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const chk = (id, l, v) => `<label class="chk"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}/> ${l}</label>`;
     const locked = S.phase !== 'betting';
-    openModal(`<h2>Règles de la table</h2>
+    openModal(`<h2>Règles de la table — blackjack français</h2>
+      <p>Le croupier ne prend qu’une carte ; il tire la seconde quand tous les joueurs ont fini. S’il fait blackjack, doubles et partages sont perdus en entier. Par défaut : six jeux, cinq cartes brûlées, reste à tous les 17, doubler sur tout total, une seule carte par As partagé, pas d’abandon, blackjack payé 3 pour 2.</p>
       ${locked ? '<p class="bad">Modifiables entre deux donnes uniquement.</p>' : ''}
       <h3>Sabot</h3><div class="form">
         <label>Nombre de jeux${sel('r_decks', [[1, '1 jeu'], [2, '2 jeux'], [4, '4 jeux'], [6, '6 jeux'], [8, '8 jeux']], st.decks)}</label>
         <label>Pénétration (carte de coupe)${sel('r_pen', [[.5, '50 %'], [.6, '60 %'], [.66, '66 %'], [.75, '75 %'], [.8, '80 %'], [.85, '85 %']], st.penetration)}</label>
         <label class="full">Mélange${sel('r_algo', [['crypto', 'Fisher-Yates cryptographique — parfaitement uniforme'], ['physical', 'Simulation physique (14 riffles + strips, modèle Gilbert-Shannon-Reeds)']], st.algo)}</label>
-        ${chk('r_burn', 'Brûler la première carte', st.burn)}
+        <label>Cartes brûlées${sel('r_burn', [[0, 'Aucune'], [1, 'Une'], [5, 'Cinq (usage français)']], st.burn)}</label>
         <label>Changement de croupier${sel('r_dealer', [[0, 'Jamais'], [1, 'Chaque sabot'], [3, 'Tous les 3 sabots'], [5, 'Tous les 5 sabots']], st.dealerEvery)}</label>
       </div>
       <h3>Croupier</h3><div class="form">
         <label>Sur 17 souple${sel('r_h17', [['0', 'Reste (S17)'], ['1', 'Tire (H17)']], st.h17 ? '1' : '0')}</label>
-        <label>Carte cachée${sel('r_hole', [['peek', 'Américaine : carte cachée + vérification BJ'], ['enhc', 'Européenne : pas de carte cachée (tout perdu si BJ)'], ['enhc_obo', 'Européenne OBO : seule la mise initiale perdue']], st.hole)}</label>
+        <label>Carte cachée${sel('r_hole', [['enhc', 'Européenne : pas de carte cachée (tout perdu si BJ)'], ['enhc_obo', 'Européenne OBO : seule la mise initiale perdue']], st.hole)}</label>
       </div>
       <h3>Joueur</h3><div class="form">
         <label>Blackjack paie${sel('r_bj', [['3:2', '3 pour 2'], ['6:5', '6 pour 5'], ['1:1', '1 pour 1']], st.bjPays)}</label>
         <label>Doubler sur${sel('r_dbl', [['any', 'Deux cartes quelconques'], ['9-11', '9, 10, 11'], ['10-11', '10, 11']], st.doubleOn)}</label>
         <label>Mains max après partages${sel('r_max', [[2, '2'], [3, '3'], [4, '4']], st.maxHands)}</label>
-        <label>Abandon${sel('r_sur', [['none', 'Interdit'], ['late', 'Tardif (après vérification)'], ['early', 'Anticipé (avant vérification)']], st.surrender)}</label>
+        <label>Abandon${sel('r_sur', [['none', 'Interdit'], ['late', 'Autorisé (sauf blackjack du croupier)'], ['early', 'Autorisé, même contre un blackjack']], st.surrender)}</label>
         <label>Charlie${sel('r_charlie', [[0, 'Non'], [5, '5 cartes gagnent'], [6, '6 cartes'], [7, '7 cartes']], st.charlie)}</label>
         ${chk('r_das', 'Doubler après partage', st.das)}
         ${chk('r_rsa', 'Re-partager les As', st.resplitAces)}
@@ -1342,10 +1320,6 @@
       <h3>Mises</h3><div class="form">
         <label>Mise min (€)<input type="number" id="r_min" value="${st.minBet}" min="1"/></label>
         <label>Mise max (€)<input type="number" id="r_maxb" value="${st.maxBet}" min="1"/></label>
-        <label>Side bet max (€)<input type="number" id="r_side" value="${st.sideMax}" min="1"/></label>
-        <div></div>
-        ${chk('r_pp', 'Side bet Paires parfaites (6 / 12 / 25 pour 1)', st.sidePP)}
-        ${chk('r_213', 'Side bet 21+3 (5 / 10 / 30 / 40 / 100 pour 1)', st.side213)}
       </div>
       <h3>Affichage</h3><div class="form">
         <label>Vitesse${sel('r_speed', [[1.6, 'Lente'], [1, 'Normale'], [.6, 'Rapide'], [.3, 'Éclair']], st.speed)}</label>
@@ -1359,12 +1333,11 @@
       v('r_ok').onclick = () => {
         const prev = Object.assign({}, st);
         Object.assign(S.settings, {
-          decks: +v('r_decks').value, penetration: +v('r_pen').value, algo: v('r_algo').value, burn: v('r_burn').checked, dealerEvery: +v('r_dealer').value,
+          decks: +v('r_decks').value, penetration: +v('r_pen').value, algo: v('r_algo').value, burn: +v('r_burn').value, dealerEvery: +v('r_dealer').value,
           h17: v('r_h17').value === '1', hole: v('r_hole').value, bjPays: v('r_bj').value, doubleOn: v('r_dbl').value, maxHands: +v('r_max').value,
           surrender: v('r_sur').value, charlie: +v('r_charlie').value, das: v('r_das').checked, resplitAces: v('r_rsa').checked, hitSplitAces: v('r_hsa').checked,
           splitByValue: v('r_sbv').checked, insurance: v('r_ins').checked,
-          minBet: Math.max(1, +v('r_min').value || 5), maxBet: Math.max(1, +v('r_maxb').value || 1000), sideMax: Math.max(1, +v('r_side').value || 100),
-          sidePP: v('r_pp').checked, side213: v('r_213').checked, speed: +v('r_speed').value, showCount: v('r_count').checked, showHint: v('r_hint').checked,
+          minBet: Math.max(1, +v('r_min').value || 5), maxBet: Math.max(1, +v('r_maxb').value || 1000), speed: +v('r_speed').value, showCount: v('r_count').checked, showHint: v('r_hint').checked,
         });
         if (S.settings.maxBet < S.settings.minBet) S.settings.maxBet = S.settings.minBet;
         applySettings(prev); closeModal();
@@ -1379,8 +1352,6 @@
     $('#printRule').textContent = st.h17 ? 'LE CROUPIER TIRE SUR 17 SOUPLE' : 'LE CROUPIER TIRE À 16 ET RESTE À TOUS LES 17';
     $('#printIns').textContent = st.insurance ? '— ASSURANCE PAYE 2 POUR 1 —' : '';
     $('#btnSound').classList.toggle('off', !st.sound); $('#btnVoice').classList.toggle('off', !st.voice);
-    // side bets that were switched off go back to their owners
-    S.seats.forEach(s => { const p = player(s); if (!p) return; if (!st.sidePP && s.pp) { p.bank += s.pp; s.pp = 0; } if (!st.side213 && s.t3) { p.bank += s.t3; s.t3 = 0; } });
     renderSeats(); renderCtx(); updateShoeInfo();
     if (prev && (prev.decks !== st.decks || prev.algo !== st.algo || prev.penetration !== st.penetration) && S.phase === 'betting') {
       log('Règles du sabot modifiées : nouveau sabot');
@@ -1420,16 +1391,16 @@
   // ================================================================ wiring
   document.addEventListener('click', e => {
     const o = e.target.closest('[data-open]'); if (!o) return;
-    ({ players: openPlayers, rules: openRules, fair: openFair, log: openLog })[o.dataset.open]();
+    ({ players: openPlayers, rules: openRules, fair: openFair, log: openLog, invite: openInvite })[o.dataset.open]();
   });
   $('#btnSound').onclick = () => { S.settings.sound = !S.settings.sound; saveSettings(); applySettings(); if (S.settings.sound) sfx.chip(); };
   $('#btnVoice').onclick = () => { S.settings.voice = !S.settings.voice; saveSettings(); applySettings(); if (S.settings.voice) say('Voix du croupier activée.'); };
-  $('#btnDealer').onclick = () => { if (S.phase === 'betting') changeDealer(false); };
+  $('#btnDealer').onclick = () => { if (S.phase === 'betting' || G.guest) changeDealer(false); };
   document.addEventListener('keydown', e => {
     if (!$('#modal').hidden || e.target.matches('input,select,textarea')) { if (e.key === 'Escape') closeModal(); return; }
     const k = e.key.toLowerCase();
     if (S.phase === 'betting') {
-      if (k === ' ' || k === 'enter') { e.preventDefault(); startRound(); }
+      if ((k === ' ' || k === 'enter') && !e.target.closest('button')) { e.preventDefault(); startRound(); }
       else if (k === 'b') rebet(1);
       return;
     }
@@ -1447,6 +1418,169 @@
   function buildTray() {
     const cols = [DENOMS[0], DENOMS[1], DENOMS[2], DENOMS[2], DENOMS[3], DENOMS[3], DENOMS[4], DENOMS[4], DENOMS[5]];
     $('#tray').innerHTML = cols.map(d => `<div class="col" style="height:34px;background:repeating-linear-gradient(0deg, ${d.c} 0 3px, ${d.e} 3px 4px);"></div>`).join('');
+  }
+
+
+  // ================================================================ online table
+  // ---- host side
+  /** Ask a distant player something; resolves undefined if they are gone or too slow. */
+  function remote(p, m, ms) {
+    if (!G.net || !G.net.has(p.id)) return Promise.resolve(undefined);
+    const id = ++G.seq;
+    return new Promise(res => {
+      const t = setTimeout(() => end(undefined), ms);
+      const end = v => { clearTimeout(t); G.waits.delete(id); G.net.send(p.id, { t: 'cancel' }); res(v); };
+      G.waits.set(id, { pid: p.id, end });
+      G.net.send(p.id, { ...m, id });
+    });
+  }
+  async function askRemote(msg, buttons, p) {
+    const fb = buttons.find(b => b.value === 'S') ? 'S' : 'no';
+    setCtx(`<b>${esc(p.name)}</b> 🌐 réfléchit… (60 s)`);
+    const v = await remote(p, { t: 'ask', msg, buttons: buttons.map(({ label, value, key, cls, disabled }) => ({ label, value, key, cls, disabled: !!disabled })) }, 60000);
+    const ok = buttons.find(b => b.value === v && !b.disabled);
+    if (!ok) log(`${p.name} : pas de réponse, ${fb === 'S' ? 'reste' : 'refuse'} d’office`);
+    const r = ok || buttons.find(b => b.value === fb);
+    setCtx(`<b>${esc(p.name)}</b> → <b>${esc(r.label)}</b>`);
+    return r.value;
+  }
+  function onHello(name, token) {
+    let p = S.players.find(x => x.remote && x.token === token);
+    if (!p) { p = mkPlayer(name, 1000, false); p.remote = true; p.token = token; S.players.push(p); }
+    p.name = name;
+    log(`${name} rejoint la table à distance`); say(`Bienvenue ${name}.`, 1600);
+    G.snap = null; savePlayers(); return p.id;
+  }
+  function onGuestMsg(pid, m) {
+    const p = S.players.find(x => x.id === pid); if (!p) return;
+    if (m.t === 'answer') { const w = G.waits.get(m.id); if (w && w.pid === pid) w.end(m.v); return; }
+    if (S.phase !== 'betting') return;
+    if (m.t === 'ready') { p.ready = !p.ready; renderSeats(); return; }
+    if (m.t === 'rebet') { rebetFor(x => x === p, m.m === 2 ? 2 : 1); return; }
+    if (!Number.isInteger(m.i) || m.i < 0 || m.i > 6) return;
+    const seat = S.seats[m.i];
+    if (m.t === 'sit') { if (!seat.pid) { seat.pid = pid; seat.last = null; log(`${p.name} s’assoit place ${m.i + 1}`); savePlayers(); renderSeats(); renderCtx(); } return; }
+    if (seat.pid !== pid) return;
+    if (m.t === 'bet' && DENOMS.some(d => d.v === m.v && d.v >= 1)) { const err = placeBet(m.i, m.v); if (err) G.net.send(pid, { t: 'toast', x: SEATS[m.i].P.x, y: SEATS[m.i].P.y - 50, text: err, cls: 'lose' }); }
+    else if (m.t === 'clear') { refund(m.i); renderSeats(); renderCtx(); savePlayers(); }
+    else if (m.t === 'leave') { refund(m.i); seat.pid = null; savePlayers(); renderSeats(); renderCtx(); }
+  }
+  function onGuestLeave(pid) {
+    const p = S.players.find(x => x.id === pid);
+    G.waits.forEach(w => w.pid === pid && w.end(undefined));
+    if (p) { p.ready = false; log(`${p.name} s’est déconnecté`); toast(640, 380, `${p.name} s’est déconnecté`); }
+    if (S.phase === 'betting') { S.seats.forEach((s, i) => { if (s.pid === pid) { refund(i); s.pid = null; } }); savePlayers(); renderSeats(); renderCtx(); }
+  }
+  function snapshot() {
+    const cards = [];
+    const add = (c, k) => { const t = c._to || c._p; if (t) cards.push({ id: c._id, code: c.classList.contains('up') ? c.dataset.code : null, x: t.x, y: t.y, rot: t.rot || 0, sc: t.sc || 1, z: +c.style.zIndex || 10, k }); };
+    S.seats.forEach((s, i) => s.hands.forEach(h => h.els.forEach(c => add(c, 'p' + i))));
+    S.dealer.els.forEach(c => add(c, 'd'));
+    const st = S.settings, left = S.shoe.length - S.pos;
+    return { t: 'state', phase: S.phase, turn: S.turn, name: S.dealerName, cards,
+      ctx: S.ctx ? S.ctx.msg : '',
+      players: S.players.filter(p => S.seats.some(s => s.pid === p.id) || (G.net && G.net.has(p.id))).map(p => ({ id: p.id, name: p.name, bank: p.bank, bot: p.bot, remote: !!p.remote, ready: !!p.ready })),
+      seats: S.seats.map(s => ({ pid: s.pid, bet: s.bet, ins: s.ins, last: s.last ? { bet: s.last.bet } : null, hands: s.hands.map(h => ({ bet: h.bet, settled: h.settled, hidden: !!h.hidden, pill: h.pill ? { x: parseFloat(h.pill.style.left), y: parseFloat(h.pill.style.top), text: h.pill.textContent, cls: h.pill.className } : null })) })),
+      dt: $('#dealerTotal').hidden ? null : { text: $('#dealerTotal').textContent, cls: $('#dealerTotal').className },
+      set: { bjPays: st.bjPays, h17: st.h17, insurance: st.insurance, minBet: st.minBet, maxBet: st.maxBet, hole: st.hole, surrender: st.surrender },
+      shoe: { left, total: S.total, cut: isFinite(S.cutAt) ? S.cutAt : null, pos: S.pos, disc: S.discards.length, no: S.shoeNo, hash: S.current ? S.current.hash : '' } };
+  }
+  async function startHost() {
+    if (G.net || G.guest) return;
+    const N = await import('./net.js?v=1');
+    G.net = await N.host({ onHello, onMessage: onGuestMsg, onLeave: onGuestLeave });
+    setInterval(() => { if (!G.net.count()) return; const s = snapshot(), j = JSON.stringify(s); if (j !== G.snap) { G.snap = j; G.net.all(s); } }, 120);
+  }
+  async function openInvite() {
+    if (G.guest) return;
+    openModal('<h2>Inviter un collègue</h2><p>Ouverture de la table en ligne…</p>');
+    try { await startHost(); } catch (e) { openModal(`<h2>Inviter un collègue</h2><p class="bad">Impossible d’ouvrir la table : ${esc(e.message || e.type || e)}. Un réseau d’entreprise peut bloquer la connexion.</p>`); sessionStorage.removeItem('bj.table'); return; }
+    const url = location.origin + location.pathname + '?table=' + G.net.id;
+    openModal(`<h2>Inviter un collègue</h2><p>Envoyez ce lien. Il suffit d’un prénom pour rejoindre (6 invités max). Gardez cette page ouverte et au premier plan : c’est elle qui fait tourner la table.</p>
+      <div class="inl"><input type="text" id="invUrl" readonly style="flex:1;min-width:200px" value="${esc(url)}"/><button class="btn gold" id="invCopy">Copier</button></div>
+      <p>${G.net.count()} invité(s) connecté(s). Chacun a 1000 € de jetons fictifs. Connexion directe entre navigateurs : vos adresses IP sont échangées.</p>`, m => {
+      m.querySelector('#invCopy').onclick = async e => { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copié ✓'; } catch { m.querySelector('#invUrl').select(); } };
+    });
+  }
+  // ---- guest side (everything received is untrusted: numbers are coerced, text is escaped)
+  const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
+  const safeMsg = s => esc(String(s ?? '').slice(0, 400)).replace(/&lt;(\/?)b&gt;/g, '<$1b>').replace(/&lt;span class=&quot;hint&quot;&gt;|&lt;\/span&gt;/g, '').replace(/&amp;(lt|gt|amp|quot|#39);/g, '&$1;');
+  function openJoin(err) {
+    let n = ''; try { n = localStorage.getItem('bj.name') || ''; } catch {}
+    openModal(`<h2>Rejoindre la table</h2>${err ? `<p class="bad">${esc(err)}</p>` : '<p>On vous invite à une partie de blackjack (jetons fictifs).</p>'}
+      <div class="inl"><input type="text" id="jn" maxlength="18" placeholder="Votre prénom" value="${esc(n)}"/><button class="btn gold" id="jgo">S’asseoir à la table</button></div>`, m => {
+      const go = async () => {
+        const name = m.querySelector('#jn').value.trim(); if (!name) return;
+        try { localStorage.setItem('bj.name', name); } catch {}
+        m.querySelector('#jgo').disabled = true; m.querySelector('#jgo').textContent = 'Connexion…';
+        try {
+          const N = await import('./net.js?v=1');
+          const net = await N.join(G.guest, name, { onMessage: onHostMsg, onClose: () => openJoin('Connexion perdue avec l’hôte.') });
+          G.net = net; G.pid = net.pid; closeModal(); if (G.pending) onHostMsg(G.pending);
+        } catch (e) { openJoin(e.message); }
+      };
+      m.querySelector('#jgo').onclick = go; m.querySelector('#jn').onkeydown = e => e.key === 'Enter' && go();
+    });
+  }
+  function onHostMsg(m) {
+    if (m.t === 'say') say(String(m.text).slice(0, 200), num(m.ms, 2000));
+    else if (m.t === 'toast') toast(num(m.x), num(m.y), String(m.text).slice(0, 120), ['win', 'lose', 'big'].includes(m.cls) ? m.cls : 'info');
+    else if (m.t === 'ask') askGuest(m);
+    else if (m.t === 'cancel') { S.keymap = {}; G.asking = false; const ov = $('#overlay'); ov.hidden = true; ov.innerHTML = ''; setCtx('…'); }
+    else if (m.t === 'cut') { S.current = { hash: String(m.hash).replace(/[^0-9a-f]/g, '') }; S.total = num(m.total, 312); askCut().then(r => G.net.send({ t: 'answer', id: m.id, v: r.frac })); }
+    else if (m.t === 'state') { if (!G.pid) { G.pending = m; return; } try { applyState(m); } catch (e) { console.error(e); } }
+  }
+  function askGuest(m) {
+    G.asking = true;
+    const bs = (Array.isArray(m.buttons) ? m.buttons : []).slice(0, 6).map(b => ({ label: String(b.label).slice(0, 60), value: String(b.value), key: /^[a-z]$/.test(b.key) ? b.key : undefined, cls: ['gold', 'green', 'red'].includes(b.cls) ? b.cls : '', disabled: !!b.disabled }));
+    if (S.settings.sound) sfx.chip();
+    ask(safeMsg(m.msg), bs).then(v => { G.asking = false; G.net.send({ t: 'answer', id: m.id, v }); });
+  }
+  function applyState(s) {
+    const was = S.phase;
+    S.phase = ['betting', 'deal', 'play', 'dealer', 'settle', 'shuffle', 'boot'].includes(s.phase) ? s.phase : 'deal';
+    S.players = s.players.slice(0, 40).map(p => ({ id: String(p.id), name: String(p.name).slice(0, 18), bank: num(p.bank), bot: !!p.bot, remote: !!p.remote, ready: !!p.ready }));
+    S.turn = s.turn ? { i: num(s.turn.i), hi: num(s.turn.hi) } : null;
+    const pills = [];
+    S.seats.forEach((seat, i) => {
+      const r = s.seats[i];
+      seat.pid = r.pid ? String(r.pid) : null; seat.bet = num(r.bet); seat.ins = num(r.ins); seat.last = r.last ? { bet: num(r.last.bet) } : null;
+      seat.hands = r.hands.slice(0, 4).map(h => { if (h.pill) pills.push(h.pill); return { bet: num(h.bet), settled: !!h.settled, hidden: !!h.hidden, cards: [], els: [] }; });
+    });
+    Object.assign(S.settings, { minBet: num(s.set.minBet, 5), maxBet: num(s.set.maxBet, 1000), h17: !!s.set.h17, insurance: !!s.set.insurance, bjPays: ['3:2', '6:5', '1:1'].includes(s.set.bjPays) ? s.set.bjPays : '3:2' });
+    $('#printBJ').textContent = 'BLACKJACK PAYE ' + S.settings.bjPays.replace(':', ' POUR ');
+    $('#printRule').textContent = S.settings.h17 ? 'LE CROUPIER TIRE SUR 17 SOUPLE' : 'LE CROUPIER TIRE À 16 ET RESTE À TOUS LES 17';
+    $('#printIns').textContent = S.settings.insurance ? '— ASSURANCE PAYE 2 POUR 1 —' : '';
+    if (s.name) { S.dealerName = String(s.name).slice(0, 20); $('#dealerName').textContent = $('#dealerPlate').textContent = S.dealerName; }
+    // cards: new ones come from the shoe, moved ones slide, missing ones go to the discard
+    const seen = new Set(); let order = 0;
+    s.cards.slice(0, 120).forEach(d => {
+      const code = /^[A2-9TJQK][SHDC]$/.test(d.code) ? d.code : null, to = { x: num(d.x), y: num(d.y), rot: num(d.rot), sc: num(d.sc, 1) };
+      seen.add(d.id);
+      let c = G.cards.get(d.id);
+      if (!c) {
+        c = makeCard(code); G.cards.set(d.id, c); c._code = code; c._to = to; c.style.zIndex = num(d.z, 10); placeCard(c, SHOE.x - 44, SHOE.y + 6, -14);
+        G.q = (G.q || Promise.resolve()).then(async () => { if (!c.isConnected) return; handTo('R', SHOE.x - 44, SHOE.y + 6); sfx.card(); await slideCard(c, c._to, 260, 'R'); if (code) flip(c, true); }).then(() => (order++, restHands())).catch(() => {});
+      } else {
+        if (code && !c._code) { const n = makeCard(code); n.style.zIndex = c.style.zIndex; placeCard(n, to.x, to.y, to.rot, to.sc); n._to = to; n._code = code; c.remove(); G.cards.set(d.id, n); requestAnimationFrame(() => flip(n, true)); c = n; }
+        const o = c._to; if (Math.abs(o.x - to.x) + Math.abs(o.y - to.y) + Math.abs(o.rot - to.rot) > 1) { c._to = to; slideCard(c, to, 240); }
+      }
+    });
+    const gone = [...G.cards].filter(([id]) => !seen.has(id));
+    gone.forEach(([id, c], k) => { G.cards.delete(id); slideCard(c, { x: DISCARD.x, y: DISCARD.y, rot: 10, sc: .9 }, 420, k ? null : 'L').then(() => c.remove()); });
+    if (gone.length) { sfx.card(); setTimeout(restHands, 700); }
+    cardLayer.querySelectorAll('.total-pill').forEach(p => p.remove());
+    const cls = c => 'total-pill ' + ['bust', 'bj', 'win', 'lose', 'push'].filter(k => String(c).split(' ').includes(k)).join(' ');
+    pills.forEach(d => { const p = pillEl(); p.style.left = num(d.x) + 'px'; p.style.top = num(d.y) + 'px'; p.textContent = String(d.text).slice(0, 30); p.className = cls(d.cls); });
+    const dt = $('#dealerTotal'); dt.hidden = !s.dt;
+    if (s.dt) { dt.textContent = String(s.dt.text).slice(0, 30); dt.className = cls(s.dt.cls); dt.style.left = '640px'; dt.style.top = (DEALER_Y + 64) + 'px'; }
+    const sh = s.shoe, tot = num(sh.total, 312) || 312;
+    if (G3) { G3.setShoe(num(sh.left) / tot, sh.cut != null && num(sh.pos) < num(sh.cut) ? Math.max(0, (num(sh.pos) + num(sh.left) - num(sh.cut)) / tot) : null); G3.setDiscard(num(sh.disc) / tot); }
+    $('#shoeinfo').innerHTML = `Table en ligne<span>·</span>Sabot n°<b>${num(sh.no)}</b><span>·</span><b>${num(sh.left)}</b> cartes<span>·</span><span class="hash">🔒 ${String(sh.hash).replace(/[^0-9a-f]/g, '').slice(0, 12)}…</span>`;
+    if (S.activeSeat < 0 || !S.seats[S.activeSeat] || S.seats[S.activeSeat].pid !== G.pid) S.activeSeat = S.seats.findIndex(x => x.pid === G.pid);
+    if (S.phase === 'shuffle' && was !== 'shuffle') shuffleAnimation().then(() => { if (S.pileEl) { S.pileEl.remove(); S.pileEl = null; } });
+    renderSeats();
+    if (!G.asking) { S.ctx = { msg: safeMsg(s.ctx), buttons: [] }; renderCtx(); }
   }
 
   // ================================================================ boot
@@ -1474,13 +1608,16 @@
   (async function boot() {
     const hint = el('div', 'rotate-hint', 'Tournez l’appareil en paysage 📱↔'); stage.appendChild(hint);
     setCtx('Installation de la table…');
-    try { G3 = await (await import('./scene.js?v=1')).init({ stage, plane: $('#plane') }); Object.assign(arms.L.rest, G3.rest.L); Object.assign(arms.R.rest, G3.rest.R); }
+    try { G3 = await (await import('./scene.js?v=2')).init({ stage, plane: $('#plane') }); Object.assign(arms.L.rest, G3.rest.L); Object.assign(arms.R.rest, G3.rest.R); }
     catch (e) { console.warn('3D indisponible, table à plat', e); }
+    if (G.guest) document.body.classList.add('guest');
     buildArms(); buildSeats(); buildRack(); buildTray(); fit();
     await applySettings();
     renderSeats();
     setCtx('Le croupier prépare la table…');
     await changeDealer(true);
+    if (G.guest) { openJoin(); return; }
+    if (sessionStorage.getItem('bj.table')) startHost().catch(() => {});
     await wait(600);
     await newShoe();
     await enterBetting();
