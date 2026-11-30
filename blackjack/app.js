@@ -272,8 +272,8 @@
     g.querySelector('.hand').setAttribute('transform', `translate(${fx},${fy}) rotate(${fa})`);
   }
   /** Put the hand so its fingertips hold the point (x,y). */
-  function handTo(s, x, y) {
-    if (G3) { G3.hand(s, x, y); return; }
+  function handTo(s, x, y, carry) {
+    if (G3) { G3.hand(s, x, y, carry); return; }
     const a = arms[s];
     const dx = x - a.sx, dy = y - a.sy, L = Math.hypot(dx, dy) || 1;
     const back = 40; // wrist sits behind what the fingers touch
@@ -287,7 +287,7 @@
   }
   async function restHands() {
     const l = handAt('L'), r = handAt('R');
-    await tween(260, e => {
+    await tween(340, e => {
       handTo('L', lerp(l.x, arms.L.rest.x, e), lerp(l.y, arms.L.rest.y, e));
       handTo('R', lerp(r.x, arms.R.rest.x, e), lerp(r.y, arms.R.rest.y, e));
     });
@@ -340,7 +340,7 @@
     await tween(ms, e => {
       const x = lerp(f.x, to.x, e), y = lerp(f.y, to.y, e);
       placeCard(c, x, y, lerp(f.rot, to.rot ?? 0, e), lerp(f.sc, to.sc ?? 1, e), Math.sin(e * Math.PI) * 10);
-      if (arm) handTo(arm, x, y);
+      if (arm) handTo(arm, x, y, true);
     });
   }
 
@@ -575,7 +575,7 @@
     await tween(ms, e => {
       const x = lerp(from.x, to.x, e), y = lerp(from.y, to.y, e) - Math.sin(e * Math.PI) * 14;
       s.style.left = x + 'px'; s.style.top = y + 'px';
-      if (arm) handTo(arm, x, y);
+      if (arm) handTo(arm, x, y, true);
     });
     s.remove(); sfx.chip();
   }
@@ -673,6 +673,7 @@
     S.players.forEach(p => { p.ready = false; });
     if (S.activeSeat < 0 || !S.seats[S.activeSeat].pid || player(S.seats[S.activeSeat]).bot || !mine(player(S.seats[S.activeSeat]))) S.activeSeat = humans.length ? humans[0][1] : -1;
     renderSeats(); renderCtx();
+    seatGuests();
     say('Faites vos jeux, messieurs-dames.');
     botBets();
   }
@@ -707,6 +708,11 @@
         <button class="btn" id="bShuffle" title="Mélanger maintenant">Mélanger</button>
         <button class="btn gold" id="bDeal" ${total ? '' : 'disabled'}>Distribuer<kbd>␣</kbd></button>`;
       if (G.guest) { const me = S.players.find(x => x.id === G.pid); ctx.querySelector('#bShuffle').remove(); const d = ctx.querySelector('#bDeal'); d.textContent = me && me.ready ? 'Prêt ✓' : 'Je suis prêt'; d.disabled = !S.seats.some(s => s.pid === G.pid && s.bet); }
+      const poor = S.seats.map(player).find(x => x && mine(x) && broke(x));
+      if (poor) {
+        const b = el('button', 'btn gold', `Recharger ${esc(poor.name)} · +1000 €`); b.id = 'bRefill';
+        b.onclick = () => (G.guest ? G.net.send({ t: 'refill' }) : refill(poor)); ctx.insertBefore(b, ctx.querySelector('#bClear'));
+      }
       ctx.querySelector('#bClear').onclick = () => clearSpot(S.activeSeat);
       ctx.querySelector('#bRebet').onclick = () => rebet(1);
       ctx.querySelector('#bDouble').onclick = () => rebet(2);
@@ -748,12 +754,12 @@
     const code = draw();
     const c = makeCard(code);
     placeCard(c, SHOE.x - 44, SHOE.y + 6, -14);
-    await moveHand('R', SHOE.x - 44, SHOE.y + 6, 150);
+    await moveHand('R', SHOE.x - 44, SHOE.y + 6, 230);
     sfx.card();
     const j = h.cards.length;
     const to = handCardPos(i, hi, j);
     if (opt.sideways) { to.rot += 90; to.x += 6; to.y -= 4; }
-    await slideCard(c, to, 300, 'R');
+    await slideCard(c, to, 400, 'R');
     flip(c, true); count(code);
     h.cards.push(code); h.els.push(c);
     c.style.zIndex = 10 + j;
@@ -765,12 +771,12 @@
     const code = draw();
     const c = makeCard(code);
     placeCard(c, SHOE.x - 44, SHOE.y + 6, -14);
-    await moveHand('R', SHOE.x - 44, SHOE.y + 6, 150);
+    await moveHand('R', SHOE.x - 44, SHOE.y + 6, 230);
     sfx.card();
     const n = S.dealer.cards.length + 1;
     // slide existing dealer cards to keep the row centred
     S.dealer.els.forEach((e, k) => slideCard(e, dealerCardPos(k, n), 200));
-    await slideCard(c, dealerCardPos(n - 1, n), 300, 'R');
+    await slideCard(c, dealerCardPos(n - 1, n), 400, 'R');
     S.dealer.cards.push(code); S.dealer.els.push(c);
     c.style.zIndex = 10 + n;
     if (faceUp) { flip(c, true); count(code); }
@@ -860,7 +866,7 @@
     const starts = els.map(c => ({ ...c._p }));
     await tween(420, e => {
       els.forEach((c, k) => placeCard(c, lerp(starts[k].x, DISCARD.x, e), lerp(starts[k].y, DISCARD.y, e), lerp(starts[k].rot, 10, e), lerp(starts[k].sc, .9, e)));
-      handTo('L', lerp(starts[0].x, DISCARD.x, e), lerp(starts[0].y, DISCARD.y, e));
+      handTo('L', lerp(starts[0].x, DISCARD.x, e), lerp(starts[0].y, DISCARD.y, e), true);
     });
     els.forEach(c => { if (c.dataset.code) S.discards.push(c.dataset.code); c.remove(); });
     sfx.card(); updateShoeVisual();
@@ -1209,7 +1215,7 @@
     $('#modalBody').innerHTML = html; $('#modal').hidden = false;
     if (wire) wire($('#modalBody'));
   }
-  const closeModal = () => { $('#modal').hidden = true; };
+  const closeModal = () => { if (G.guest && !G.pid) return; $('#modal').hidden = true; };
   $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.hasAttribute('data-close')) closeModal(); });
 
   function openSit(i) {
@@ -1447,15 +1453,31 @@
   function onHello(name, token) {
     let p = S.players.find(x => x.remote && x.token === token);
     if (!p) { p = mkPlayer(name, 1000, false); p.remote = true; p.token = token; S.players.push(p); }
-    p.name = name;
+    p.name = name; p.wantSeat = true;
     log(`${name} rejoint la table à distance`); say(`Bienvenue ${name}.`, 1600);
-    G.snap = null; savePlayers(); return p.id;
+    G.snap = null; savePlayers(); seatGuests(); return p.id;
   }
+  /** Newcomers get a free seat by themselves, as soon as the table is between two hands. */
+  function seatGuests() {
+    if (S.phase !== 'betting') return;
+    let moved = false;
+    S.players.filter(p => p.remote && p.wantSeat).forEach(p => {
+      p.wantSeat = false;
+      if (S.seats.some(s => s.pid === p.id)) return;
+      const i = [3, 4, 2, 5, 1, 6, 0].find(k => !S.seats[k].pid); if (i == null) return;
+      S.seats[i].pid = p.id; S.seats[i].last = null; moved = true; log(`${p.name} s’assoit place ${i + 1}`);
+    });
+    if (moved) { savePlayers(); renderSeats(); renderCtx(); }
+  }
+  /** Out of chips: a free refill, only when nothing is left to play with. */
+  const broke = p => p && !p.bot && p.bank < S.settings.minBet && !S.seats.some(s => s.pid === p.id && s.bet);
+  function refill(p) { if (!broke(p)) return; p.bank += 1000; p.stats.start += 1000; log(`${p.name} recharge 1000 €`); savePlayers(); renderSeats(); renderCtx(); }
   function onGuestMsg(pid, m) {
     const p = S.players.find(x => x.id === pid); if (!p) return;
     if (m.t === 'answer') { const w = G.waits.get(m.id); if (w && w.pid === pid) w.end(m.v); return; }
     if (S.phase !== 'betting') return;
     if (m.t === 'ready') { p.ready = !p.ready; renderSeats(); return; }
+    if (m.t === 'refill') { refill(p); return; }
     if (m.t === 'rebet') { rebetFor(x => x === p, m.m === 2 ? 2 : 1); return; }
     if (!Number.isInteger(m.i) || m.i < 0 || m.i > 6) return;
     const seat = S.seats[m.i];
@@ -1468,7 +1490,7 @@
   function onGuestLeave(pid) {
     const p = S.players.find(x => x.id === pid);
     G.waits.forEach(w => w.pid === pid && w.end(undefined));
-    if (p) { p.ready = false; log(`${p.name} s’est déconnecté`); toast(640, 380, `${p.name} s’est déconnecté`); }
+    if (p) { p.ready = p.wantSeat = false; log(`${p.name} s’est déconnecté`); toast(640, 380, `${p.name} s’est déconnecté`); }
     if (S.phase === 'betting') { S.seats.forEach((s, i) => { if (s.pid === pid) { refund(i); s.pid = null; } }); savePlayers(); renderSeats(); renderCtx(); }
   }
   function snapshot() {
@@ -1486,8 +1508,11 @@
       shoe: { left, total: S.total, cut: isFinite(S.cutAt) ? S.cutAt : null, pos: S.pos, disc: S.discards.length, no: S.shoeNo, hash: S.current ? S.current.hash : '' } };
   }
   async function startHost() {
-    if (G.net || G.guest) return;
-    const N = await import('./net.js?v=1');
+    if (G.guest) return;
+    return (G.hosting = G.hosting || openHost().catch(e => { G.hosting = null; throw e; }));
+  }
+  async function openHost() {
+    const N = await import('./net.js?v=2');
     G.net = await N.host({ onHello, onMessage: onGuestMsg, onLeave: onGuestLeave });
     setInterval(() => { if (!G.net.count()) return; const s = snapshot(), j = JSON.stringify(s); if (j !== G.snap) { G.snap = j; G.net.all(s); } }, 120);
   }
@@ -1510,16 +1535,17 @@
     openModal(`<h2>Rejoindre la table</h2>${err ? `<p class="bad">${esc(err)}</p>` : '<p>On vous invite à une partie de blackjack (jetons fictifs).</p>'}
       <div class="inl"><input type="text" id="jn" maxlength="18" placeholder="Votre prénom" value="${esc(n)}"/><button class="btn gold" id="jgo">S’asseoir à la table</button></div>`, m => {
       const go = async () => {
-        const name = m.querySelector('#jn').value.trim(); if (!name) return;
+        if (m.querySelector('#jgo').disabled) return;
+        const name = m.querySelector('#jn').value.trim(); if (!name) { m.querySelector('#jn').focus(); return; }
         try { localStorage.setItem('bj.name', name); } catch {}
         m.querySelector('#jgo').disabled = true; m.querySelector('#jgo').textContent = 'Connexion…';
         try {
-          const N = await import('./net.js?v=1');
-          const net = await N.join(G.guest, name, { onMessage: onHostMsg, onClose: () => openJoin('Connexion perdue avec l’hôte.') });
+          const N = await import('./net.js?v=2');
+          const net = await N.join(G.guest, name, { onMessage: onHostMsg, onClose: () => { G.pid = null; G.pending = null; openJoin('Connexion perdue avec l’hôte.'); } });
           G.net = net; G.pid = net.pid; closeModal(); if (G.pending) onHostMsg(G.pending);
         } catch (e) { openJoin(e.message); }
       };
-      m.querySelector('#jgo').onclick = go; m.querySelector('#jn').onkeydown = e => e.key === 'Enter' && go();
+      m.querySelector('#jgo').onclick = go; m.querySelector('#jn').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
     });
   }
   function onHostMsg(m) {
@@ -1528,7 +1554,7 @@
     else if (m.t === 'ask') askGuest(m);
     else if (m.t === 'cancel') { S.keymap = {}; G.asking = false; const ov = $('#overlay'); ov.hidden = true; ov.innerHTML = ''; setCtx('…'); }
     else if (m.t === 'cut') { S.current = { hash: String(m.hash).replace(/[^0-9a-f]/g, '') }; S.total = num(m.total, 312); askCut().then(r => G.net.send({ t: 'answer', id: m.id, v: r.frac })); }
-    else if (m.t === 'state') { if (!G.pid) { G.pending = m; return; } try { applyState(m); } catch (e) { console.error(e); } }
+    else if (m.t === 'state') { if (!G.pid || !G.built) { G.pending = m; return; } try { applyState(m); } catch (e) { console.error(e); } }
   }
   function askGuest(m) {
     G.asking = true;
@@ -1607,17 +1633,18 @@
 
   (async function boot() {
     const hint = el('div', 'rotate-hint', 'Tournez l’appareil en paysage 📱↔'); stage.appendChild(hint);
+    if (G.guest) { document.body.classList.add('guest'); openJoin(); } // the form must not wait for the 3D table
     setCtx('Installation de la table…');
-    try { G3 = await (await import('./scene.js?v=4')).init({ stage, plane: $('#plane') }); arms.L.rest = G3.rest.L; arms.R.rest = G3.rest.R; SHOE.x = 935; DISCARD.x = 150; }
+    try { G3 = await (await import('./scene.js?v=5')).init({ stage, plane: $('#plane') }); arms.L.rest = G3.rest.L; arms.R.rest = G3.rest.R; SHOE.x = 935; DISCARD.x = 150; }
     catch (e) { console.warn('3D indisponible, table à plat', e); }
-    if (G.guest) document.body.classList.add('guest');
     buildArms(); buildSeats(); buildRack(); buildTray(); fit();
     await applySettings();
     renderSeats();
     setCtx('Le croupier prépare la table…');
     await changeDealer(true);
-    if (G.guest) { openJoin(); return; }
-    if (sessionStorage.getItem('bj.table')) startHost().catch(() => {});
+    G.built = true;
+    if (G.guest) { if (G.pending && G.pid) onHostMsg(G.pending); return; }
+    if (sessionStorage.getItem('bj.table')) startHost().catch(e => { console.warn(e); sessionStorage.removeItem('bj.table'); toast(640, 380, 'Table en ligne fermée : recréez un lien avec « Inviter »', 'lose'); });
     await wait(600);
     await newShoe();
     await enterBetting();

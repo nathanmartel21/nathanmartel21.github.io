@@ -11,8 +11,15 @@ export async function host({ onHello, onMessage, onLeave }) {
   await load();
   let id = sessionStorage.getItem('bj.table'); if (!id) { id = hex(10); sessionStorage.setItem('bj.table', id); }
   const conns = new Map(); // pid -> connection
-  const peer = new window.Peer('bjt-' + id);
-  await new Promise((ok, ko) => { const t = setTimeout(() => ko(new Error('délai dépassé')), 15000); peer.once('open', () => { clearTimeout(t); ok(); }); peer.once('error', e => { clearTimeout(t); ko(e); }); });
+  // after a reload the broker may hold our previous id for a while: keep trying so the link stays valid
+  let peer;
+  for (let k = 0; ; k++) {
+    peer = new window.Peer('bjt-' + id);
+    try {
+      await new Promise((ok, ko) => { const t = setTimeout(() => ko(new Error('délai dépassé')), 15000); peer.once('open', () => { clearTimeout(t); ok(); }); peer.once('error', e => { clearTimeout(t); ko(e); }); });
+      break;
+    } catch (e) { peer.destroy(); if (e.type !== 'unavailable-id' || k > 20) throw e; await new Promise(r => setTimeout(r, 3000)); }
+  }
   peer.on('error', e => console.warn('peer', e.type)); peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => peer.reconnect(), 1500); });
   peer.on('connection', c => {
     let pid = null, seen = Date.now();
@@ -39,7 +46,9 @@ export async function join(id, name, { onMessage, onClose }) {
   await load();
   let token; try { token = localStorage.getItem('bj.token'); if (!token) { token = hex(16); localStorage.setItem('bj.token', token); } } catch { token = hex(16); }
   const peer = new window.Peer();
-  return new Promise((ok, ko) => {
+  return new Promise((ok, fail) => {
+    let up = false;
+    const ko = e => { if (!up) peer.destroy(); fail(e); };
     const t = setTimeout(() => ko(new Error('Table introuvable ou réseau bloqué.')), 20000);
     peer.on('error', e => { clearTimeout(t); ko(new Error(e.type === 'peer-unavailable' ? 'Cette table est fermée (l’hôte doit garder sa page ouverte).' : 'Connexion impossible (' + e.type + ').')); });
     peer.on('open', () => {
@@ -47,11 +56,11 @@ export async function join(id, name, { onMessage, onClose }) {
       c.on('open', () => { c.send({ t: 'hello', name, token }); setInterval(() => c.open && c.send({ t: 'ping' }), 5000); });
       c.on('data', m => {
         if (!m || typeof m !== 'object') return;
-        if (m.t === 'welcome') { clearTimeout(t); ok({ pid: String(m.pid), send: x => c.open && c.send(x) }); }
+        if (m.t === 'welcome') { clearTimeout(t); up = true; ok({ pid: String(m.pid), send: x => c.open && c.send(x) }); }
         else if (m.t === 'full') { clearTimeout(t); ko(new Error('La table est complète.')); }
         else onMessage(m);
       });
-      c.on('close', onClose);
+      c.on('close', () => { if (up) { up = false; peer.destroy(); onClose(); } });
     });
   });
 }
