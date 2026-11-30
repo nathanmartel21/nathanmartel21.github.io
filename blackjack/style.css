@@ -202,3 +202,22 @@ button { font: inherit; color: inherit; }
 #ctrlPanel .legend { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px 9px; font-size: 11px; color: var(--muted); }
 #ctrlPanel .legend summary { cursor: pointer; color: var(--gold); }
 #ctrlPanel .legend div { margin-top: 4px; line-height: 1.4; }
+
+/* ------------------------------------------------------------ 3D scene */
+#sceneBack, #sceneFront { display: none; position: absolute; inset: 0; width: 1280px; height: 760px; pointer-events: none; }
+#sceneFront { z-index: 9; transition: opacity .5s; }
+#plane { position: absolute; left: 0; top: 0; width: 1280px; height: 760px; transform-origin: 0 0; }
+#dealerPlate { display: none; }
+.three #sceneBack, .three #sceneFront { display: block; }
+.three #dealer, .three #arms, .three .shoe, .three .discard, .three .tray, .three .room, .three #felt > path { display: none; }
+.three #plane { z-index: 2; }
+.three .card { will-change: auto; }
+.three .plabel { scale: 1.05 1.5; }
+.three .total-pill { scale: 1.25 1.9; }
+.three .amt { scale: 1.1 1.6; }
+.three .p-big { font-size: 34px; }
+.three .print text { fill: rgba(244, 228, 168, .8); }
+.three .bubble { left: 800px; top: 60px; }
+.three #dealerPlate { display: block; position: absolute; left: 18px; top: 14px; z-index: 12; padding: 4px 12px; border-radius: 20px; background: rgba(0,0,0,.5); color: var(--gold2); font: 600 13px var(--font); }
+.three #dealerPlate:empty { display: none; }
+.three #dealerPlate::before { content: "Croupier · "; color: #ddd; font-weight: 400; }

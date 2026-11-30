@@ -10,9 +10,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
   <div id="app">
     <header id="topbar">
       <a class="back" href="../index.html" title="Retour au site">←</a>
@@ -43,6 +44,7 @@
       </div>
       <div id="stage">
         <div class="room"></div>
+        <canvas id="sceneBack"></canvas>
         <div id="dealer">
           <div class="dealer-head"><img id="dealerImg" alt="Croupier" referrerpolicy="no-referrer" /></div>
           <svg class="dealer-body" viewBox="0 0 220 120" aria-hidden="true">
@@ -57,6 +59,7 @@
           <div class="badge" id="dealerName">—</div>
         </div>
 
+        <div id="plane">
         <svg id="felt" viewBox="0 0 1280 760" aria-hidden="true">
           <defs>
             <radialGradient id="feltG" cx="50%" cy="25%" r="75%">
@@ -88,6 +91,9 @@
         <div id="chipLayer"></div>
         <div id="cardLayer"></div>
         <div id="dealerTotal" class="total-pill" hidden></div>
+        </div>
+        <canvas id="sceneFront"></canvas>
+        <div id="dealerPlate"></div>
         <svg id="arms" viewBox="0 0 1280 760" aria-hidden="true"></svg>
         <div id="bubble" class="bubble" hidden></div>
         <div id="overlay" hidden></div>
@@ -109,7 +115,7 @@
   </div>
 
   <script src="engine.js?v=1"></script>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
   <script type="module" src="controls.js?v=1"></script>
 </body>
 </html>

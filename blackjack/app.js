@@ -101,7 +101,7 @@
         anchor: at(104, 0),
         pp: at(-24, 54), t3: at(-24, -54),
         ins: at(62, 58),
-        label: at(-66, 0),
+        label: at(-74, 0),
         rot: Math.atan2(inn.x, -inn.y) * 180 / Math.PI * 0.35,
       });
     }
@@ -153,10 +153,12 @@
     bust: () => { click(220, 0, .15); click(170, .09, .12); },
     win: () => { click(1320, 0, .08); click(1760, .08, .08); click(2200, .16, .07); },
   };
+  let G3 = null; // 3D scene (scene.js); stays null without WebGL and the flat table is used
   let lastSay = null;
   function say(text, ms = 2600) {
     const b = $('#bubble'); b.textContent = text; b.hidden = false;
     b.style.animation = 'none'; void b.offsetWidth; b.style.animation = '';
+    if (G3) G3.talk(Math.min(ms, 350 + text.length * 55));
     clearTimeout(lastSay); lastSay = setTimeout(() => (b.hidden = true), ms * Math.max(1, sp()));
     if (S.settings.voice && 'speechSynthesis' in window) {
       speechSynthesis.cancel();
@@ -166,6 +168,7 @@
     }
   }
   function toast(x, y, text, cls = 'info') {
+    if (G3) ({ x, y } = G3.project(x, y));
     const t = el('div', 'toast ' + cls, esc(text)); t.style.left = x + 'px'; t.style.top = y + 'px';
     toastLayer.appendChild(t); setTimeout(() => t.remove(), 2000);
   }
@@ -176,6 +179,7 @@
    * The same image is reused — blurred and zoomed on a cheek — as the skin texture of the
    * dealer's hands, so the hands always match the face. */
   function loadDealerPhoto() {
+    if (G3) return;
     const img = $('#dealerImg');
     img.onload = () => {
       const s = document.getElementById('skinImg');
@@ -194,6 +198,8 @@
     $('#dealerName').textContent = name;
     S.dealerName = name; S.shoesWithDealer = 0;
     const si = document.getElementById('skinImg'); if (si) si.removeAttribute('href');
+    $('#dealerPlate').textContent = name;
+    if (G3 && !first) await G3.dealer((G3.index + 1) % G3.count).catch(() => {});
     loadDealerPhoto();
     await wait(first ? 0 : 400);
     d.classList.remove('away'); armsVisible(true);
@@ -235,7 +241,7 @@
     const di = $('#dealerImg'); if (di.complete && di.src.startsWith('https:')) document.getElementById('skinImg').setAttribute('href', di.src);
     drawArm('L'); drawArm('R');
   }
-  function armsVisible(v) { $('#arms').style.opacity = v ? 1 : 0; }
+  function armsVisible(v) { $('#arms').style.opacity = v ? 1 : 0; $('#sceneFront').style.opacity = v ? 1 : 0; }
   function drawArm(s) {
     const a = arms[s], g = document.getElementById('arm' + s); if (!g) return;
     let dx = a.hx - a.sx, dy = a.hy - a.sy;
@@ -262,13 +268,14 @@
   }
   /** Put the hand so its fingertips hold the point (x,y). */
   function handTo(s, x, y) {
+    if (G3) { G3.hand(s, x, y); return; }
     const a = arms[s];
     const dx = x - a.sx, dy = y - a.sy, L = Math.hypot(dx, dy) || 1;
     const back = 40; // wrist sits behind what the fingers touch
     a.hx = x - dx / L * back; a.hy = y - dy / L * back;
     drawArm(s);
   }
-  function handAt(s) { const a = arms[s]; const dx = a.hx - a.sx, dy = a.hy - a.sy, L = Math.hypot(dx, dy) || 1; return { x: a.hx + dx / L * 40, y: a.hy + dy / L * 40 }; }
+  function handAt(s) { if (G3) return G3.handAt(s); const a = arms[s]; const dx = a.hx - a.sx, dy = a.hy - a.sy, L = Math.hypot(dx, dy) || 1; return { x: a.hx + dx / L * 40, y: a.hy + dy / L * 40 }; }
   async function moveHand(s, x, y, ms = 220) {
     const p = handAt(s);
     await tween(ms, e => handTo(s, lerp(p.x, x, e), lerp(p.y, y, e)));
@@ -362,6 +369,7 @@
     cut.style.display = S.pos < S.cutAt && isFinite(S.cutAt) ? 'block' : 'none';
     cut.style.left = (26 + 90 * (S.cutAt / total)) + 'px';
     document.querySelector('.discard-stack').style.height = Math.min(62, (S.discards.length / total) * 62) + 'px';
+    if (G3) { G3.setShoe(Math.max(0, left / total), S.pos < S.cutAt && isFinite(S.cutAt) ? Math.max(0, (S.shoe.length - S.cutAt) / total) : null); G3.setDiscard(Math.min(1, S.discards.length / total)); }
     updateShoeInfo();
   }
   function updateShoeInfo() {
@@ -774,7 +782,7 @@
     h.pill.style.left = last.x + 26 + 'px'; h.pill.style.top = last.y - 58 + 'px';
     const v = B.handValue(h.cards);
     const nat = h.cards.length === 2 && v.total === 21 && !h.split;
-    h.pill.textContent = cls === 'push' ? 'Égalité' : cls === 'win' ? 'Gagné' : cls === 'lose' ? 'Perdu' : nat ? 'Blackjack' : v.total > 21 ? v.total + ' · Sauté' : B.handText(h.cards);
+    h.pill.textContent = cls === 'push' ? 'Égalité' : cls === 'win' ? 'Gagné' : cls === 'lose' ? 'Perdu' : nat ? 'Blackjack' : v.total > 21 ? v.total + ' · Sauté' : h.split && v.total === 21 ? '21' : B.handText(h.cards);
     h.pill.className = 'total-pill' + (cls ? ' ' + cls : v.total > 21 ? ' bust' : nat ? ' bj' : '');
   }
   function updateDealerPill() {
@@ -1465,6 +1473,9 @@
 
   (async function boot() {
     const hint = el('div', 'rotate-hint', 'Tournez l’appareil en paysage 📱↔'); stage.appendChild(hint);
+    setCtx('Installation de la table…');
+    try { G3 = await (await import('./scene.js?v=1')).init({ stage, plane: $('#plane') }); Object.assign(arms.L.rest, G3.rest.L); Object.assign(arms.R.rest, G3.rest.R); }
+    catch (e) { console.warn('3D indisponible, table à plat', e); }
     buildArms(); buildSeats(); buildRack(); buildTray(); fit();
     await applySettings();
     renderSeats();
