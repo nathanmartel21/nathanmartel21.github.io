@@ -330,7 +330,7 @@
     return c;
   }
   function placeCard(c, x, y, rot = 0, sc = 1, lift = 0) {
-    c._p = { x, y, rot, sc };
+    c._p = { x, y, rot, sc }; c._lift = lift;
     c.style.transform = `translate(${x - W / 2}px, ${y - H / 2 - lift}px) rotate(${rot}deg) scale(${sc})`;
   }
   function flip(c, up = true) { c.classList.toggle('up', up); sfx.flip(); }
@@ -339,7 +339,7 @@
     c._to = to;
     await tween(ms, e => {
       const x = lerp(f.x, to.x, e), y = lerp(f.y, to.y, e);
-      placeCard(c, x, y, lerp(f.rot, to.rot ?? 0, e), lerp(f.sc, to.sc ?? 1, e), Math.sin(e * Math.PI) * 10);
+      placeCard(c, x, y, lerp(f.rot, to.rot ?? 0, e) + Math.sin(e * Math.PI) * (x > f.x ? 5 : -5), lerp(f.sc, to.sc ?? 1, e), Math.sin(e * Math.PI) * 10);
       if (arm) handTo(arm, x, y, true);
     });
   }
@@ -428,7 +428,7 @@
     p.innerHTML = '<div class="card-inner"><div class="face front"></div><div class="face back"></div></div>';
     const shadows = []; for (let i = 1; i <= n; i++) shadows.push(`${i * .4}px ${-i * .9}px 0 ${i % 2 ? '#e9e4d6' : '#bdb6a5'}`);
     p.querySelector('.back').style.boxShadow = shadows.join(',');
-    cardLayer.appendChild(p); placeCard(p, x, y, 90);
+    p._pile = n; cardLayer.appendChild(p); placeCard(p, x, y, 90);
     return p;
   }
   async function shuffleAnimation(steps) {
@@ -785,7 +785,8 @@
     await wait(90);
     return code;
   }
-  function pillEl() { const p = el('div', 'total-pill'); cardLayer.appendChild(p); p.style.zIndex = 60; return p; }
+  const pillLayer = () => (G3 ? $('#planeTop') : cardLayer);
+  function pillEl() { const p = el('div', 'total-pill'); pillLayer().appendChild(p); p.style.zIndex = 60; return p; }
   function updatePill(i, hi, cls) {
     const h = S.seats[i].hands[hi]; if (!h || !h.cards.length) return;
     if (!h.pill) h.pill = pillEl();
@@ -1595,7 +1596,7 @@
     const gone = [...G.cards].filter(([id]) => !seen.has(id));
     gone.forEach(([id, c], k) => { G.cards.delete(id); slideCard(c, { x: DISCARD.x, y: DISCARD.y, rot: 10, sc: .9 }, 420, k ? null : 'L').then(() => c.remove()); });
     if (gone.length) { sfx.card(); setTimeout(restHands, 700); }
-    cardLayer.querySelectorAll('.total-pill').forEach(p => p.remove());
+    pillLayer().querySelectorAll('.total-pill:not(#dealerTotal)').forEach(p => p.remove());
     const cls = c => 'total-pill ' + ['bust', 'bj', 'win', 'lose', 'push'].filter(k => String(c).split(' ').includes(k)).join(' ');
     pills.forEach(d => { const p = pillEl(); p.style.left = num(d.x) + 'px'; p.style.top = num(d.y) + 'px'; p.textContent = String(d.text).slice(0, 30); p.className = cls(d.cls); });
     const dt = $('#dealerTotal'); dt.hidden = !s.dt;
@@ -1635,8 +1636,9 @@
     const hint = el('div', 'rotate-hint', 'Tournez l’appareil en paysage 📱↔'); stage.appendChild(hint);
     if (G.guest) { document.body.classList.add('guest'); openJoin(); } // the form must not wait for the 3D table
     setCtx('Installation de la table…');
-    try { G3 = await (await import('./scene.js?v=5')).init({ stage, plane: $('#plane') }); arms.L.rest = G3.rest.L; arms.R.rest = G3.rest.R; SHOE.x = 935; DISCARD.x = 150; }
+    try { G3 = await (await import('./scene.js?v=6')).init({ stage, plane: $('#plane') }); arms.L.rest = G3.rest.L; arms.R.rest = G3.rest.R; SHOE.x = 935; DISCARD.x = 150; }
     catch (e) { console.warn('3D indisponible, table à plat', e); }
+    if (G3) $('#planeTop').appendChild($('#dealerTotal'));
     buildArms(); buildSeats(); buildRack(); buildTray(); fit();
     await applySettings();
     renderSeats();

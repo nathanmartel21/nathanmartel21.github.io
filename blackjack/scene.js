@@ -1,16 +1,17 @@
-/* Photographic dealer. A generated photograph (the person does not exist) is the table. Both arms are real 3D
- * limbs rebuilt from that photo (assets/rig.json): a sleeve tube textured with the photographed sleeve and the
- * photographed hand as a relief, driven by two-bone inverse kinematics with fixed bone lengths.
- * Layers: #sceneBack (photo, shoe) < #plane (DOM cards, chips) < #sceneFront (arms and their shadow). */
+/* Photographic dealer. A generated photograph (the person does not exist) is the table. Arms: either AI-generated
+ * pose photographs bent by a skeleton (posearm.js), or 3D limbs rebuilt from the photo (assets/rig.json).
+ * Layers: #sceneBack (photo, shoe) < #plane (DOM chips) < #sceneFront (3D cards, arms, shadows) < #planeTop (totals). */
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createCards } from './cards3d.js?v=1';
+import { makePoseArm, drawPoseArm } from './posearm.js?v=1';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const W = 1280, H = 760, K = 0.00142;           // metres per plane unit
 const PW = 2048, PH = 1152, F = H / PH, OX = (PW - W / F) / 2; // photo pixels, cover-fitted on the stage
 const P = (x, y, h = 0) => new T.Vector3((x - 640) * K, h, (y - 150) * K);
 const clamp = T.MathUtils.clamp, lerp = T.MathUtils.lerp;
-const asset = f => new URL('assets/' + f + '?v=5', import.meta.url).href;
+const asset = f => new URL('assets/' + f + '?v=6', import.meta.url).href;
 const toPhoto = p => ({ x: p.x / F + OX, y: p.y / F });
 
 const DEALERS = [
@@ -131,17 +132,20 @@ export async function init({ stage, plane }) {
     A.axis = V(A.wt.x, 0, A.wt.z).normalize(); A.lh = A.wt.length();
     return A;
   }
-  function useArms(d) { fs.clear(); shadowScene.clear(); for (const s of ['L', 'R']) { fs.add(d[s].sleeve, d[s].hand); shadowScene.add(...d[s].sh); } }
+  const poseScene = new T.Scene(), poseShade = new T.Scene();
+  function useArms(d) { fs.clear(); shadowScene.clear(); poseScene.clear(); poseShade.clear(); if (d.poses) { for (const s of ['L', 'R']) { poseScene.add(...d[s].meshes); poseShade.add(...d[s].shades); } return; } for (const s of ['L', 'R']) { fs.add(d[s].sleeve, d[s].hand); shadowScene.add(...d[s].sh); } }
   const q0 = new T.Quaternion(), q1 = new T.Quaternion(), q2 = new T.Quaternion(), qy = new T.Quaternion(), qp = new T.Quaternion(), q3 = new T.Quaternion();
   const m1 = new T.Matrix4(), m2 = new T.Matrix4(), mh = new T.Matrix4(), a1 = V(), a2 = V(), a3 = V(), a4 = V();
   const rigid = (m, q, from, to) => m.makeRotationFromQuaternion(q).setPosition(a4.copy(from).applyQuaternion(q).negate().add(to));
   const side = V();
-  function poseArm(A, h, dt, t, sgn) {
+  function follow(h, dt) {
     // the hand follows its goal; it rises on its way when it carries nothing
     const k = 1 - Math.exp(-dt * 26), bx = h.p.x, bz = h.p.z; h.p.lerp(h.g, k);
     h.sp = lerp(h.sp, Math.hypot(h.p.x - bx, h.p.z - bz) / Math.max(dt, .004), 1 - Math.exp(-dt * 12));
     h.lift = lerp(h.lift, h.carry ? .006 : Math.min(.05, h.sp * .06), 1 - Math.exp(-dt * 14));
     h.curl = lerp(h.curl, h.carry ? .16 : clamp(h.sp * .25, 0, .3), 1 - Math.exp(-dt * 12));
+  }
+  function poseArm(A, h, dt, t, sgn) {
     const idle = 1 - clamp(h.sp * 4, 0, 1);
     const tip = a1.set(h.p.x + Math.sin(t * .7 + sgn) * .0015 * idle, A.T.y + h.lift, h.p.z + Math.sin(t * .9 + sgn * 2) * .0012 * idle);
     const S = h.S || (h.S = V()), W = h.W || (h.W = V()), E = h.E || (h.E = V()), D = h.D || (h.D = V());
@@ -185,36 +189,55 @@ export async function init({ stage, plane }) {
     A.hand.geometry.attributes.position.needsUpdate = true;
   }
   const sT = new T.WebGLRenderTarget(384, 228), quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), qs = new T.Scene();
-  qs.add(new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ uniforms: { m: { value: sT.texture } }, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, toneMapped: false,
+  const blur = new T.ShaderMaterial({ uniforms: { m: { value: sT.texture }, r: { value: 1 } }, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, toneMapped: false,
     vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
-    fragmentShader: `varying vec2 u;uniform sampler2D m;void main(){if(u.y>.4)discard;float a=0.,b=0.;for(int i=0;i<28;i++){float q=sqrt((float(i)+.5)/28.),t=float(i)*2.4;vec2 d=vec2(cos(t),sin(t)*1.2)*q;a+=texture2D(m,u+d*.006).a;b+=texture2D(m,u+d*.026).a;}
-      float edge=1.-smoothstep(${(1 - 774 / PH).toFixed(4)},${(1 - 766 / PH).toFixed(4)},u.y);gl_FragColor=vec4(0.,0.,0.,(a/28.*.34+b/28.*.36)*mix(.35,1.,edge)*(1.-smoothstep(.385,.40,u.y)));}` })));
+    fragmentShader: `varying vec2 u;uniform sampler2D m;uniform float r;void main(){if(u.y>.4)discard;float a=0.,b=0.;for(int i=0;i<28;i++){float q=sqrt((float(i)+.5)/28.),t=float(i)*2.4;vec2 d=vec2(cos(t),sin(t)*1.2)*q;a+=texture2D(m,u+d*.006*r).a;b+=texture2D(m,u+d*.026*r).a;}
+      float edge=1.-smoothstep(${(1 - 774 / PH).toFixed(4)},${(1 - 766 / PH).toFixed(4)},u.y);gl_FragColor=vec4(0.,0.,0.,(a/28.*.34+b/28.*.36)*mix(.35,1.,edge)*(1.-smoothstep(.385,.40,u.y)));}` });
+  qs.add(new T.Mesh(new T.PlaneGeometry(2, 2), blur));
+  const cards = createCards({ P, K, layer: document.getElementById('cardLayer') || document.createElement('div'), renderer: R });
   function drawArms(dt, t) {
     // the torso leans towards whatever is hard to reach, shoulders and photo together
-    let x = 0, z = 0; for (const s of ['L', 'R']) { const h = hands[s], A = cur[s], dx = h.g.x - A.S.x, dz = h.g.z - A.S.z, d = Math.hypot(dx, dz), ex = clamp((d - .42) * .35, 0, .07); x += dx / d * ex; z += dz / d * ex; }
-    lean.lerp(a1.set(clamp(x, -.06, .06), -Math.abs(z) * .12, clamp(z, 0, .06)), 1 - Math.exp(-dt * 7));
+    let x = 0, z = 0; for (const s of ['L', 'R']) { const h = hands[s], A = cur[s], dx = h.g.x - A.S.x, dz = h.g.z - A.S.z, d = Math.hypot(dx, dz), rx = api.rest[s], d0 = Math.max(.42, Math.hypot((rx.x - 640) * K - A.S.x, (rx.y - 150) * K - A.S.z) + .02), ex = clamp((d - d0) * .35, 0, .07); x += dx / d * ex; z += dz / d * ex; }
+    const lk = cur.poses ? .6 : 1; lean.lerp(a1.multiplyScalar(0).set(lk * clamp(x, -.06, .06), -Math.abs(z) * .12, clamp(z, 0, .06)), 1 - Math.exp(-dt * 7));
     const c = cur.L.S.clone().add(cur.R.S).multiplyScalar(.5), b = c.clone().add(lean).project(cam); c.project(cam); u.lean.value.set((b.x - c.x) * W / 2 / F, -(b.y - c.y) * H / 2 / F);
-    poseArm(cur.L, hands.L, dt, t, 1); poseArm(cur.R, hands.R, dt, t, 2);
-    R.setRenderTarget(sT); R.setClearColor(0, 0); R.clear(); R.render(shadowScene, cam); R.setRenderTarget(null);
-    R.clear(); R.render(qs, quadCam); R.render(fs, cam);
+    for (const s of ['L', 'R']) follow(hands[s], dt);
+    if (cur.poses) for (const s of ['L', 'R']) {
+      const h = hands[s], g = a1.set(h.p.x, 0, h.p.z).project(cam), q = [(g.x * .5 + .5) * W / F + OX, (-g.y * .5 + .5) * H / F], i = s === 'L' ? 1 : 2, calm = 1 - clamp(h.sp * 4, 0, 1);
+      drawPoseArm(cur[s], [q[0] + Math.sin(t * .7 + i) * 1.6 * calm, q[1] + Math.sin(t * .9 + i * 2) * calm], [u.lean.value.x, u.lean.value.y], h.lift * 520, dt);
+    } else { poseArm(cur.L, hands.L, dt, t, 1); poseArm(cur.R, hands.R, dt, t, 2); }
+    R.setRenderTarget(sT); R.setClearColor(0, 0); 
+    const n = cards.sync(dt); R.clear(); if (n) R.render(cards.shadows, cam); R.setRenderTarget(null);
+    R.clear(); if (n) { blur.uniforms.r.value = .55; R.render(qs, quadCam); R.render(cards.scene, cam); R.clearDepth(); }
+    R.setRenderTarget(sT); R.clear(); if (cur.poses) R.render(poseShade, ortho); else R.render(shadowScene, cam); R.setRenderTarget(null);
+    blur.uniforms.r.value = 1; R.render(qs, quadCam); if (cur.poses) R.render(poseScene, ortho); else R.render(fs, cam);
   }
 
   // ================================================================ rendering
   let cur = null, idx = -1, pw = 0, t0 = performance.now(), T0 = t0, talkUntil = 0, blinkAt = 1.5, gx = 0, gy = 0, odd = 0;
   const cache = {};
-  const rig = await (await fetch(asset('rig.json'))).json();
+  const [rig, poseSet] = await Promise.all(['rig.json', 'poses.json'].map(async f => (await fetch(asset(f))).json()));
   const load = i => (cache[i] = cache[i] || (async () => {
-    const d = DEALERS[i], f = d.file, t = await Promise.all(['plate', 'sleeveL', 'handL', 'sleeveR', 'handR'].map(n => tex(`${f}_${n}.webp`)));
+    const d = DEALERS[i], f = d.file, plate = tex(`${f}_plate.webp`);
+    if (poseSet[f]) {
+      const arm = async s => { const l = poseSet[f].filter(q => q.n[0] === s); return makePoseArm(l, await Promise.all(l.map(q => tex(`${f}_${q.n}.webp`)))); };
+      const [pl, L, Rr] = await Promise.all([plate, arm('L'), arm('R')]);
+      for (const A of [L, Rr]) { const q = unproject((A.rest.F[0] - OX) * F, A.rest.F[1] * F); A.T = P(q.x, q.y); A.S = V(A === L ? -.175 : .22, .389, -.2); }
+      return { d, plate: pl, L, R: Rr, poses: true };
+    }
+    const t = await Promise.all([plate, ...['sleeveL', 'handL', 'sleeveR', 'handR'].map(n => tex(`${f}_${n}.webp`))]);
     return { d, plate: t[0], L: makeArm(rig[f].L, t[1], t[2]), R: makeArm(rig[f].R, t[3], t[4]) };
   })());
+  let quality = 1, slow = 0, n0 = 0; // a slow computer gets a smaller picture instead of a jerky one
+  function pace(ms) { n0++; slow = lerp(slow, ms, .05); if (n0 > 60 && slow > 34 && quality > .5) { quality = Math.max(.5, quality * .78); n0 = 0; resize(); } }
   function resize() {
-    const r = stage.getBoundingClientRect(), w = Math.round(clamp(r.width * Math.min(devicePixelRatio, 2), 640, 2560)), h = Math.round(w * H / W);
+    const r = stage.getBoundingClientRect(), w = Math.round(clamp(r.width * Math.min(devicePixelRatio, 2) * quality, 640, 2560)), h = Math.round(w * H / W);
     if (w === pw) return; pw = w; R.setPixelRatio(1); R.setSize(w, h, false); back.width = w; back.height = h;
   }
   function frame(now) {
     requestAnimationFrame(frame);
     if (document.hidden || !cur) return;
     const dt = Math.min(.1, (now - t0) / 1000), t = (now - T0) / 1000; t0 = now;
+    pace(dt * 1000);
     const talk = now < talkUntil ? 1 : 0;
     const act = ['L', 'R'].map(s => ({ x: hands[s].g.x - cur[s].T.x, z: hands[s].g.z - cur[s].T.z })).sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0];
     gx = lerp(gx, clamp(act.x * 24, -9, 9) + Math.sin(t * .6) * 1.6, 1 - Math.exp(-dt * 4)); gy = lerp(gy, clamp(act.z * 14, -1, 5) + Math.sin(t * .43) * .9 + talk * Math.sin(t * 5) * .7, 1 - Math.exp(-dt * 4));
@@ -232,13 +255,14 @@ export async function init({ stage, plane }) {
     async dealer(i) {
       const d = await load(i); cur = d; idx = i; u.m.value = d.plate; u.eyes.value.set(...d.d.eyes); u.mouth.value.set(...d.d.mouth); u.body.value.set(...d.d.body); u.rail.value = d.d.rail;
       useArms(d);
-      for (const s of ['L', 'R']) { const a = d[s]; Object.assign(api.rest[s], { x: (a.T.x + (s === 'L' ? -.02 : .02)) / K + 640, y: (a.T.z - (i ? .055 : .03)) / K + 150 }); api.hand(s, api.rest[s].x, api.rest[s].y); hands[s].p.copy(hands[s].g); hands[s].lift = 0; }
+      for (const s of ['L', 'R']) { const a = d[s]; const o = d.poses ? 1.9 : 1; Object.assign(api.rest[s], { x: (a.T.x + o * (s === 'L' ? -.02 : .02)) / K + 640, y: (a.T.z - .055 * (d.poses ? .5 : 1)) / K + 150 }); api.hand(s, api.rest[s].x, api.rest[s].y); hands[s].p.copy(hands[s].g); hands[s].lift = 0; }
     },
     count: DEALERS.length, get index() { return idx; },
   };
   resize();
   await api.dealer((new URLSearchParams(location.search).get('croupier') | 0) % DEALERS.length);
   addEventListener('resize', resize); new ResizeObserver(resize).observe(stage.parentElement);
+  const top = document.getElementById('planeTop'); if (top) top.style.transform = planeMatrix;
   plane.style.transform = planeMatrix; // last: if anything above failed, the flat table stays intact
   stage.classList.add('three'); document.getElementById('app').classList.add('photo');
   requestAnimationFrame(frame);
