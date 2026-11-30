@@ -37,7 +37,7 @@ export async function init({ stage, plane }) {
     const view = new T.Matrix4().set(W / 2, 0, 0, W / 2, 0, -H / 2, 0, H / 2, 0, 0, 1, 0, 0, 0, 0, 1);
     const e = view.multiply(VP).multiply(toWorld).elements, s = 1 / e[15];
     const c = (i, j) => e[i * 4 + j] * s;
-    plane.style.transform = `matrix3d(${[c(0, 0), c(0, 1), 0, c(0, 3), c(1, 0), c(1, 1), 0, c(1, 3), 0, 0, 1, 0, c(3, 0), c(3, 1), 0, c(3, 3)].map(v => v.toFixed(9)).join(',')})`;
+    var planeMatrix = `matrix3d(${[c(0, 0), c(0, 1), 0, c(0, 3), c(1, 0), c(1, 1), 0, c(1, 3), 0, 0, 1, 0, c(3, 0), c(3, 1), 0, c(3, 3)].map(v => v.toFixed(9)).join(',')})`;
   }
 
 
@@ -178,6 +178,7 @@ export async function init({ stage, plane }) {
   resize();
   await api.dealer((new URLSearchParams(location.search).get('croupier') | 0) % DEALERS.length);
   addEventListener('resize', resize); new ResizeObserver(resize).observe(stage.parentElement);
+  plane.style.transform = planeMatrix; // last: if anything above failed, the flat table stays intact
   stage.classList.add('three'); document.getElementById('app').classList.add('photo');
   requestAnimationFrame(frame);
   return api;

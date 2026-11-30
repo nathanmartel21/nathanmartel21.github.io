@@ -1608,7 +1608,7 @@
   (async function boot() {
     const hint = el('div', 'rotate-hint', 'Tournez l’appareil en paysage 📱↔'); stage.appendChild(hint);
     setCtx('Installation de la table…');
-    try { G3 = await (await import('./scene.js?v=3')).init({ stage, plane: $('#plane') }); arms.L.rest = G3.rest.L; arms.R.rest = G3.rest.R; SHOE.x = 935; DISCARD.x = 150; }
+    try { G3 = await (await import('./scene.js?v=4')).init({ stage, plane: $('#plane') }); arms.L.rest = G3.rest.L; arms.R.rest = G3.rest.R; SHOE.x = 935; DISCARD.x = 150; }
     catch (e) { console.warn('3D indisponible, table à plat', e); }
     if (G.guest) document.body.classList.add('guest');
     buildArms(); buildSeats(); buildRack(); buildTray(); fit();
