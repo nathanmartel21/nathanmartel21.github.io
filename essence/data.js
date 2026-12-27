@@ -1,7 +1,7 @@
 /* Sources de données : stations (France, Espagne), marques, tendance, adresses.
    Aucun accès au DOM ici. */
 
-const FR_API = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/json';
+const FR_API = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records';
 const DAILY_API = 'https://public.opendatasoft.com/api/explore/v2.1/catalog/datasets/prix-des-carburants-j-1/records';
 const ES_API = 'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/';
 const BAN_API = 'https://data.geopf.fr/geocodage/search';
@@ -54,7 +54,7 @@ function touches([la0, lo0, la1, lo1], { lat, lon }, km) {
 }
 
 async function getJSON(url, signal) {
-  const timeout = AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined;
+  const timeout = AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined;
   const both = signal && timeout && AbortSignal.any ? AbortSignal.any([signal, timeout]) : (signal || timeout);
   const res = await fetch(url, { signal: both });
   if (!res.ok) throw new Error(`${new URL(url).hostname} ${res.status}`);
@@ -155,8 +155,14 @@ function fromFR(r) {
 const frPoint = ({ lat, lon }) => `geom'POINT(${lon} ${lat})'`;
 
 async function stationsFR(where, signal) {
-  const rows = await getJSON(`${FR_API}?${qs({ where, select: FR_SELECT })}`, signal);
-  return rows.map(fromFR).filter(Boolean);
+  // 100 lignes au plus par appel. La route « exports », sans cette limite, a
+  // cessé de répondre le 27/12/2026 alors que celle-ci fonctionnait.
+  const page = (offset) => getJSON(`${FR_API}?${qs({ where, select: FR_SELECT, order_by: 'id', limit: 100, offset })}`, signal);
+  const first = await page(0);
+  const offsets = [];
+  for (let o = 100; o < first.total_count; o += 100) offsets.push(o);
+  const rest = await Promise.all(offsets.map(page));
+  return [first, ...rest].flatMap((d) => d.results).map(fromFR).filter(Boolean);
 }
 
 /* ---------- Espagne ---------- */
