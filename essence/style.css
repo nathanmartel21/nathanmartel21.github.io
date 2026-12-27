@@ -99,7 +99,11 @@ main { padding-bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom) + 1.5rem
 .head { display: flex; gap: .75rem; align-items: flex-start; }
 .rank { flex: none; width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .92rem;
   background: var(--accent-soft); color: var(--accent-deep); }
-.best .rank { background: var(--accent); color: var(--on-accent); }
+.best .rank { background: #2e2300; }
+.star { width: 20px; height: 20px; fill: #ffd02e; }
+.tag.win { background: #ffd02e; color: #2e2300; }
+.addr { display: block; margin: 0; padding: .1rem 0 .3rem; border: 0; background: none; text-align: left; font-size: .84rem; color: var(--accent-deep);
+  text-decoration: underline; text-underline-offset: 3px; }
 .who { flex: 1; min-width: 0; }
 .who h2 { margin: 0; font-size: 1.05rem; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .who p { margin: .1rem 0 0; font-size: .84rem; color: var(--ink-soft); }
@@ -150,7 +154,6 @@ body[data-view=map] { height: 100dvh; display: flex; flex-direction: column; ove
 [data-view=fav] .search, [data-view=fav] .options { display: none; }
 #view-map { position: relative; flex: 1; min-height: 0; }
 #map { position: absolute; inset: 0; }
-.here { width: 18px; height: 18px; border-radius: 50%; background: #1a73e8; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
 @media (prefers-color-scheme: dark) {
   #map .maplibregl-ctrl-group, #map .maplibregl-ctrl-attrib { background: var(--card); color: var(--ink-soft); }
   #map .maplibregl-ctrl-group button + button { border-color: var(--line); }

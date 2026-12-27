@@ -42,6 +42,21 @@ function pill(color, ring) {
   }];
 }
 
+/** Étoile jaune posée sur l'étiquette de la meilleure station. */
+function star() {
+  const r = 2, n = 26 * r, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d');
+  g.translate(n / 2, n / 2); g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, d = (i % 2 ? 5 : 11) * r;
+    g.lineTo(d * Math.cos(a), d * Math.sin(a));
+  }
+  g.closePath(); g.lineJoin = 'round';
+  g.lineWidth = 3 * r; g.strokeStyle = '#3d2c00'; g.stroke();
+  g.fillStyle = '#ffd02e'; g.fill();
+  return [g.getImageData(0, 0, n, n), { pixelRatio: r }];
+}
+
 function circle({ lat, lon }, km) {
   const pts = [];
   for (let i = 0; i <= 72; i++) {
@@ -52,7 +67,7 @@ function circle({ lat, lon }, km) {
 }
 
 export async function createMap(el, { dark, onSelect, onMove }) {
-  let zone = EMPTY, points = EMPTY, here = null, box = null;
+  let zone = EMPTY, points = EMPTY, box = null;
   const map = new maplibregl.Map({
     container: el, style: await loadStyle(dark), center: [2.4, 45.4], zoom: 4.6,
     attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 0,
@@ -65,10 +80,14 @@ export async function createMap(el, { dark, onSelect, onMove }) {
     for (const [k, col] of Object.entries(TIERS)) {
       if (!map.hasImage('pill-' + k)) map.addImage('pill-' + k, ...pill(col, '#ffffff'));
     }
+    if (!map.hasImage('best-star')) map.addImage('best-star', ...star()); // « star » existe déjà dans le fond de carte
     map.addSource('zone', { type: 'geojson', data: zone });
     map.addSource('stations', { type: 'geojson', data: points });
     map.addLayer({ id: 'zone', type: 'line', source: 'zone',
       paint: { 'line-color': '#2bb673', 'line-width': 2, 'line-dasharray': [2, 2] } });
+    // Point de recherche, sous les prix pour ne jamais en cacher un.
+    map.addLayer({ id: 'here', type: 'circle', source: 'zone', filter: ['==', ['geometry-type'], 'Point'], paint: {
+      'circle-radius': 8, 'circle-color': '#1a73e8', 'circle-stroke-width': 3, 'circle-stroke-color': '#ffffff' } });
     // Un point pour chaque station ; l'étiquette ne s'affiche que s'il y a la place.
     map.addLayer({ id: 'dots', type: 'circle', source: 'stations', paint: {
       'circle-radius': 5, 'circle-stroke-width': 1.5, 'circle-stroke-color': '#ffffff',
@@ -79,11 +98,13 @@ export async function createMap(el, { dark, onSelect, onMove }) {
       'text-field': ['get', 'price'], 'text-font': ['Noto Sans Bold'], 'text-size': 13,
       'symbol-sort-key': ['get', 'rank'], 'icon-padding': 1, 'text-padding': 1,
     }, paint: { 'text-color': '#ffffff' } });
+    map.addLayer({ id: 'best', type: 'symbol', source: 'stations', filter: ['get', 'best'], layout: {
+      'icon-image': 'best-star', 'icon-offset': [0, -40], 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
   });
 
   map.on('click', (e) => {
     const p = e.point, r = 14;
-    const hits = map.getLayer('pills') ? map.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers: ['pills', 'dots'] }) : [];
+    const hits = map.getLayer('pills') ? map.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers: ['best', 'pills', 'dots'] }) : [];
     onSelect(hits[0]?.properties.id ?? null);
   });
   for (const l of ['pills', 'dots']) {
@@ -98,21 +119,21 @@ export async function createMap(el, { dark, onSelect, onMove }) {
   return {
     /** items : [{ id, lat, lon, price, tier, rank }] */
     update(place, km, items, refit) {
-      zone = place ? { type: 'FeatureCollection', features: [circle(place, km)] } : EMPTY;
+      zone = place ? { type: 'FeatureCollection', features: [circle(place, km),
+        { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [place.lon, place.lat] } }] } : EMPTY;
       points = { type: 'FeatureCollection', features: items.map(({ lat, lon, ...properties }) => (
         { type: 'Feature', properties, geometry: { type: 'Point', coordinates: [lon, lat] } })) };
       push();
-      here?.remove(); here = null;
       if (!place) return;
-      const dot = document.createElement('div');
-      dot.className = 'here'; dot.setAttribute('aria-label', 'Point de recherche');
-      here = new maplibregl.Marker({ element: dot }).setLngLat([place.lon, place.lat]).addTo(map);
       const ring = zone.features[0].geometry.coordinates[0];
       box = [[Math.min(...ring.map((c) => c[0])), Math.min(...ring.map((c) => c[1]))],
         [Math.max(...ring.map((c) => c[0])), Math.max(...ring.map((c) => c[1]))]];
       if (refit) fit(false);
     },
-    focus(s) { map.jumpTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 14) }); },
+    /** covered : hauteur masquée en bas par la fiche, pour centrer dans ce qui reste visible. */
+    focus(s, covered = 0) {
+      map.easeTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 14), offset: [0, -covered / 2 + 20], duration: 0 });
+    },
     center() { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; },
     resize() { map.resize(); },
     async setDark(d) { map.setStyle(await loadStyle(d), { diff: false }); },

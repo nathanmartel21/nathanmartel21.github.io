@@ -2,9 +2,9 @@ import { FUELS, haversine, openState, stationsAround, stationsByRef, brandsAroun
 
 const RADII = [5, 10, 20, 30];
 const SORTS = [
-  { key: 'malin',      label: 'Malin',       sub: 'trajet compris' },
-  { key: 'moins-cher', label: 'Moins cher',  sub: 'prix au litre' },
-  { key: 'proche',     label: 'Plus proche', sub: 'distance' },
+  { key: 'malin',      label: 'Malin',       sub: 'trajet compris', best: 'Le plus malin' },
+  { key: 'moins-cher', label: 'Moins cher',  sub: 'prix au litre',  best: 'Le moins cher' },
+  { key: 'proche',     label: 'Plus proche', sub: 'distance',       best: 'La plus proche' },
 ];
 const ROAD = 1.3;          // la route est ~30 % plus longue que le vol d'oiseau
 const STALE_DAYS = 30;
@@ -141,22 +141,26 @@ function sorted(arr) {
 }
 
 /* ---------- Fiche station ---------- */
+const STAR = '<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.6 2.9 5.9 6.5.95-4.7 4.6 1.1 6.5L12 17.5l-5.8 3.05 1.1-6.5L2.6 9.45l6.5-.95z"/></svg>';
 function card(s, rank) {
   const price = s.prices[state.fuel], open = openState(s.hours), old = price ? daysOld(price.maj) : 0;
   const brand = brandOf(s), fav = state.favs.some((f) => f.id === s.id);
   const ll = `${s.lat},${s.lon}`;
+  const best = state.view !== 'fav' && s.id === state.best;
+  const where = esc([s.address, [s.cp, s.city].filter(Boolean).join(' ')].filter(Boolean).join(', '));
   const tags = [
+    best && `<span class="tag win">${SORTS.find((x) => x.key === state.sort).best}</span>`,
     s.km != null && `<span class="tag dist">${fmtKm(s.km)}</span>`,
     open.label && `<span class="tag ${open.open ? '' : 'closed'}">${esc(open.label)}</span>`,
     s.highway && '<span class="tag dist">Autoroute</span>',
     old >= 7 && `<span class="tag old">Prix d’il y a ${old} j</span>`,
   ].filter(Boolean).join('');
   const others = FUELS.filter((f) => s.prices[f.key]).map((f) => `<tr${f.key === state.fuel ? ' class="cur"' : ''}><th scope="row">${f.label}</th><td>${dec(s.prices[f.key].p, 3)} €</td></tr>`).join('');
-  return `<article class="card ${rank === 1 ? 'best' : ''}" data-id="${esc(s.id)}">
+  return `<article class="card ${best ? 'best' : ''}" data-id="${esc(s.id)}">
     <div class="head">
-      ${rank ? `<div class="rank">${rank}</div>` : ''}
+      ${best ? `<div class="rank">${STAR}</div>` : rank ? `<div class="rank">${rank}</div>` : ''}
       <div class="who"><h2>${esc(brand || 'Station ' + s.city)}</h2>
-        <p>${esc([s.address, [s.cp, s.city].filter(Boolean).join(' ')].filter(Boolean).join(', '))}</p></div>
+        ${state.view === 'map' ? `<p>${where}</p>` : `<button type="button" class="addr" data-act="map" title="Voir sur la carte">${where}</button>`}</div>
       <div class="price">${price ? `<b>${dec(price.p, 3)}</b><span>€/L ${fuelLabel()}</span>` : `<span>Pas de ${fuelLabel()}</span>`}</div>
     </div>
     <div class="meta">${tags}</div>
@@ -167,7 +171,7 @@ function card(s, rank) {
       <a href="https://www.google.com/maps/dir/?api=1&amp;destination=${ll}" target="_blank" rel="noopener">Google Maps</a>
     </div>
     <div class="acts">
-      <button type="button" data-act="fav" aria-pressed="${fav}">${fav ? '★ Favori' : '☆ Ajouter aux favoris'}</button>
+      <button type="button" data-act="fav" aria-pressed="${fav}">${fav ? '♥ Favori' : '♡ Ajouter aux favoris'}</button>
       ${state.view === 'map' ? '<button type="button" data-act="close">Fermer</button>' : '<button type="button" data-act="map">Voir sur la carte</button>'}
     </div>
     <details class="detail"><summary>Tous les prix et services</summary>
@@ -181,7 +185,8 @@ function card(s, rank) {
 /* ---------- Rendu ---------- */
 function render(refit) {
   sync();
-  const all = visible(), rows = sorted(all);
+  const rows = sorted(visible());
+  state.best = rows[0]?.id ?? null;
   // Une fiche dépliée le reste quand les marques arrivent après coup.
   const openIds = new Set([...document.querySelectorAll('.card:has(.detail[open])')].map((c) => c.dataset.id));
 
@@ -295,7 +300,7 @@ function renderMap(rows, refit) {
   const ps = rows.map(priceOf).sort((a, b) => a - b);
   const lo = ps[Math.floor(ps.length / 4)], hi = ps[Math.floor(ps.length * 3 / 4)];
   const items = rows.map((s) => { const p = priceOf(s);
-    return { id: s.id, lat: s.lat, lon: s.lon, price: dec(p, 3), rank: p, tier: p <= lo ? 'low' : p >= hi ? 'high' : 'mid' }; });
+    return { id: s.id, lat: s.lat, lon: s.lon, price: dec(p, 3), best: s.id === state.best, rank: s.id === state.best ? -1 : p, tier: p <= lo ? 'low' : p >= hi ? 'high' : 'mid' }; });
   map.update(state.place, state.radius, items, mapStale);
   mapStale = false;
 }
@@ -447,7 +452,7 @@ document.querySelector('main').addEventListener('click', async (e) => {
   else {
     const s = [...state.stations, ...(state.favStations || [])].find((x) => x.id === id);
     await show('map');
-    if (map && s) { select(id); map.focus(s); }
+    if (map && s) { select(id); map.focus(s, $('sheet').offsetHeight); }
   }
 });
 
