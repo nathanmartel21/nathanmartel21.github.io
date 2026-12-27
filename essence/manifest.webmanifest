@@ -1,7 +1,7 @@
 {
   "name": "Meilleur plein — carburants au meilleur prix",
   "short_name": "Meilleur plein",
-  "description": "Les stations-service les moins chères autour de toi, par carburant, prix et distance.",
+  "description": "Les stations-service les moins chères autour de toi ou d’une adresse, en liste et sur la carte.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
